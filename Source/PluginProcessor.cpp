@@ -73,7 +73,9 @@ LumnAudioProcessor::LumnAudioProcessor()
     {
         paramMap[d.id] = apvts.getRawParameterValue (d.id);
         apvts.getParameter (d.id)->addListener (this);
+        rangedParams.push_back (apvts.getParameter (d.id));
     }
+    for (auto& a : ccMap) a.store (-1);
     refreshUserPresets();
 }
 
@@ -135,8 +137,121 @@ void LumnAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             if (auto q = pos->getPpqPosition()) t.ppq = *q; else t.playing = false;
             if (auto sig = pos->getTimeSignature()) { t.numerator = std::max (1, sig->numerator); t.denominator = std::max (1, sig->denominator); }
         }
+    handleMidiLearn (midi);
     engine.process (buffer, readParams(), t, &midi);
     midi.clear();
+}
+
+//==============================================================================
+// MIDI learn. A learned CC moves its parameter like the host's own automation would. Notes still play the cloud.
+void LumnAudioProcessor::handleMidiLearn (const juce::MidiBuffer& midi)
+{
+    for (const auto meta : midi)
+    {
+        const auto m = meta.getMessage();
+        if (! m.isController()) continue;
+        const int slot = (m.getChannel() - 1) * 128 + m.getControllerNumber();
+        if (slot < 0 || slot >= numCcSlots) continue;
+        if (const int target = learnParam.load(); target >= 0 && target < (int) rangedParams.size()
+            && (m.getControllerNumber() < 120))   // channel-mode messages (all notes off and so on) never get learned
+        {
+            learnParam.store (-1);
+            for (auto& a : ccMap) { int expected = target; a.compare_exchange_strong (expected, -1); }
+            ccMap[(size_t) slot].store (target);
+            lastLearnedParam.store (target);
+            ++learnSerial;
+        }
+        const int idx = ccMap[(size_t) slot].load();
+        if (idx >= 0 && idx < (int) rangedParams.size())
+        {
+            auto* prm = rangedParams[(size_t) idx];
+            const float v = (float) m.getControllerValue() / 127.0f;
+            if (std::abs (prm->getValue() - v) > 1.0e-4f) prm->setValueNotifyingHost (v);
+        }
+    }
+}
+
+void LumnAudioProcessor::setLearning (bool on)
+{
+    learning.store (on);
+    learnParam.store (-1);
+}
+
+void LumnAudioProcessor::learnFor (const std::string& id)
+{
+    learnParam.store (paramIndex (id));
+}
+
+void LumnAudioProcessor::forgetMidi (const std::string& id)
+{
+    const int idx = paramIndex (id);
+    if (idx < 0) return;
+    for (auto& a : ccMap) { int expected = idx; a.compare_exchange_strong (expected, -1); }
+    if (learnParam.load() == idx) learnParam.store (-1);
+}
+
+void LumnAudioProcessor::clearMidiMap()
+{
+    for (auto& a : ccMap) a.store (-1);
+    learnParam.store (-1);
+}
+
+bool LumnAudioProcessor::hasMidiMap() const
+{
+    for (const auto& a : ccMap) if (a.load() >= 0) return true;
+    return false;
+}
+
+juce::String LumnAudioProcessor::midiLabel (const std::string& id) const
+{
+    const int idx = paramIndex (id);
+    if (idx < 0) return {};
+    for (int s = 0; s < numCcSlots; ++s)
+        if (ccMap[(size_t) s].load() == idx)
+            return "CC " + juce::String (s % 128) + (s / 128 == 0 ? juce::String() : ", channel " + juce::String (s / 128 + 1));
+    return {};
+}
+
+std::string LumnAudioProcessor::learningParam() const
+{
+    const int idx = learnParam.load();
+    return idx >= 0 && idx < (int) paramDefs().size() ? paramDefs()[(size_t) idx].id : std::string();
+}
+
+std::string LumnAudioProcessor::lastLearned() const
+{
+    const int idx = lastLearnedParam.load();
+    return idx >= 0 && idx < (int) paramDefs().size() ? paramDefs()[(size_t) idx].id : std::string();
+}
+
+juce::ValueTree LumnAudioProcessor::midiMapTree() const
+{
+    juce::ValueTree t ("MIDIMAP");
+    for (int s = 0; s < numCcSlots; ++s)
+    {
+        const int idx = ccMap[(size_t) s].load();
+        if (idx < 0 || idx >= (int) paramDefs().size()) continue;
+        juce::ValueTree c ("CC");
+        c.setProperty ("channel", s / 128 + 1, nullptr);
+        c.setProperty ("cc", s % 128, nullptr);
+        c.setProperty ("param", juce::String (paramDefs()[(size_t) idx].id), nullptr);
+        t.appendChild (c, nullptr);
+    }
+    return t;
+}
+
+void LumnAudioProcessor::loadMidiMap (const juce::ValueTree& t)
+{
+    for (auto& a : ccMap) a.store (-1);
+    learnParam.store (-1);
+    if (! t.isValid()) return;
+    for (const auto& c : t)
+    {
+        const int ch = (int) c.getProperty ("channel", 0), cc = (int) c.getProperty ("cc", -1);
+        const int idx = paramIndex (c.getProperty ("param").toString().toStdString());
+        if (ch >= 1 && ch <= 16 && cc >= 0 && cc < 128 && idx >= 0)
+            ccMap[(size_t) ((ch - 1) * 128 + cc)].store (idx);
+    }
 }
 
 //==============================================================================
@@ -196,6 +311,10 @@ void LumnAudioProcessor::pushUndo (Values before, juce::String beforeName)
 
 void LumnAudioProcessor::parameterGestureChanged (int index, bool starting)
 {
+    // with MIDI on, the control you touch is the one the next knob you turn takes over
+    if (starting && learning.load() && ! applyingBulk && juce::MessageManager::existsAndIsCurrentThread()
+        && index >= 0 && index < (int) paramDefs().size())
+        learnParam.store (index);
     if (applyingBulk || ! juce::MessageManager::existsAndIsCurrentThread()) return;
     const auto& defs = paramDefs();
     if (index >= 0 && index < (int) defs.size() && isAction (defs[(size_t) index].id)) return;
@@ -536,6 +655,8 @@ void LumnAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     for (auto c : state)
         if (c.hasType ("PARAM") && (c.getProperty ("id").toString() == "freeze" || c.getProperty ("id").toString() == "rise_go"))
             c.setProperty ("value", 0.0f, nullptr);
+    state.removeChild (state.getChildWithName ("MIDIMAP"), nullptr);
+    state.appendChild (midiMapTree(), nullptr);   // your MIDI learn travels with the Live set
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, destData);
 }
 
@@ -544,7 +665,11 @@ void LumnAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (apvts.state.getType()))
         {
-            apvts.replaceState (juce::ValueTree::fromXml (*xml));
+            auto tree = juce::ValueTree::fromXml (*xml);
+            const auto map = tree.getChildWithName ("MIDIMAP");
+            loadMidiMap (map);
+            if (map.isValid()) tree.removeChild (map, nullptr);
+            apvts.replaceState (tree);
             undoStack.clear(); redoStack.clear();
             const juce::File f (apvts.state.getProperty ("samplePath").toString());
             if (f.existsAsFile()) loadSample (f, false);

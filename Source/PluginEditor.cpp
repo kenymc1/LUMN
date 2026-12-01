@@ -3,6 +3,29 @@
 using namespace lumn;
 using namespace lumn::ui;
 
+AboutInfo LumnAudioProcessorEditor::makeAboutInfo()
+{
+    AboutInfo i;
+    i.name = "LUMN";
+    i.tagline = "Granular texture engine";
+    i.version = JucePlugin_VersionString;
+    i.drawLogo = [] (juce::Graphics& g, juce::Rectangle<float> box)
+    {
+        // measure first (drawn off-screen), then centre it in the box
+        juce::Image scratch (juce::Image::ARGB, 1, 1, true);
+        juce::Graphics sg (scratch);
+        const float w = drawWordmark (sg, 0.0f, 0.0f);
+        drawWordmark (g, box.getCentreX() - w * 0.5f, box.getY() + 6.0f);
+    };
+    i.tips = {
+        { "Knobs that follow the plugin.", "Many keyboards and controllers put a plugin's first eight controls on their knobs. In LUMN those are SIZE, DENSITY, SPRAY, POSITION, PITCH, TONE, BLOOM and MIX." },
+        { "MIDI learn.", "Press MIDI at the top, touch a control, then turn a knob, fader or button on your controller. Or right-click any control and pick MIDI Learn." },
+        { "Saved with your set.", "Your knobs come back when you open the set. Right-click a control to forget its knob, or right-click MIDI to forget them all." },
+        { "In Ableton Live.", "Set a MIDI track's MIDI To to LUMN's track and its Monitor to In, so the controller reaches LUMN." },
+    };
+    return i;
+}
+
 LumnAudioProcessorEditor::LumnAudioProcessorEditor (LumnAudioProcessor& p)
     : AudioProcessorEditor (&p), proc (p),
       source (p.apvts, "source", { "LIVE IN", "SAMPLE" }),
@@ -16,7 +39,8 @@ LumnAudioProcessorEditor::LumnAudioProcessorEditor (LumnAudioProcessor& p)
       snap (p.apvts, "snap"), keys (p.apvts, "keys", "KEYS"),
       freeze (p),
       mix (p.apvts, "mix", "MIX"), tone (p.apvts, "tone", "TONE"), bloom (p.apvts, "bloom", "BLOOM"), width (p.apvts, "width", "WIDTH"),
-      moods (p)
+      moods (p),
+      about (makeAboutInfo())
 {
     setLookAndFeel (&lnf);
     board.setLookAndFeel (&lnf);
@@ -33,6 +57,12 @@ LumnAudioProcessorEditor::LumnAudioProcessorEditor (LumnAudioProcessor& p)
                                                                          &pitch, &drift, &reverse, &release, &snap, &keys, &freeze,
                                                                          &mix, &tone, &bloom, &width, &moods })
         board.addAndMakeVisible (c);
+    board.addAndMakeVisible (overlay);   // over everything but the About splash
+    logoHotspot.setTooltip ("About LUMN: the version, and how to use LUMN with a MIDI controller.");
+    logoHotspot.onClick = [this] { about.show(); };
+    board.addAndMakeVisible (logoHotspot);
+    board.addChildComponent (about);
+    seenLearn = p.learnCount();
 
     source.gap = 4; source.setFontSize (12.0f);
     for (auto* b : source.buttons) b->getProperties().set ("radius", 7.0);
@@ -109,6 +139,9 @@ void LumnAudioProcessorEditor::resized()
     const float s = (float) getWidth() / designW;
     board.setBounds (0, 0, designW, designH);
     board.setTransform (juce::AffineTransform::scale (s));
+    overlay.setBounds (0, 0, designW, designH);
+    logoHotspot.setBounds (16, 8, 210, 64);
+    about.setBounds (0, 0, designW, designH);
 }
 
 void LumnAudioProcessorEditor::paint (juce::Graphics& g) { g.fillAll (col::bg); }
@@ -140,6 +173,17 @@ void LumnAudioProcessorEditor::timerCallback()
     const bool kys = proc.getPlain ("keys") > 0.5f;
     if (kys != inKeys) { inKeys = kys; release.setAlpha (kys ? 1.0f : 0.45f); }
     auto i = hoverText();
+    const auto now = juce::Time::getMillisecondCounter();
+    if (proc.learnCount() != seenLearn) { seenLearn = proc.learnCount(); learnedUntil = now + 4000; }
+    const auto waiting = proc.learningParam();
+    if (! waiting.empty())
+        i = "MIDI LEARN: turn a knob, fader or button on your keyboard to take over " + juce::String (def (waiting).name).toUpperCase()
+            + ". Right-click it to cancel.";
+    else if (now < learnedUntil && ! proc.lastLearned().empty())
+        i = juce::String (def (proc.lastLearned()).name).toUpperCase() + " now follows your keyboard's " + proc.midiLabel (proc.lastLearned()) + "."
+            + (proc.isLearning() ? " Touch another control, or press MIDI when you're done." : "");
+    else if (i.isEmpty() && proc.isLearning())
+        i = "MIDI LEARN is on: touch a control, then turn a knob on your keyboard. Press MIDI again when you're done.";
     if (i.isEmpty() && proc.getPlain ("stop") > 0.5f)
         i = "STOPPED: the cloud is quiet and your sound stays loaded. Press PLAY at the top of the cloud to start it again.";
     else if (i.isEmpty() && e.heldByHost.load())
@@ -157,17 +201,63 @@ void LumnAudioProcessorEditor::timerCallback()
         board.repaint (juce::Rectangle<int> (700, 4, 150, 60));
         board.repaint (juce::Rectangle<int> (16, 612, 968, 30));
     }
+
+    // MIDI learn marks
+    juce::String map;
+    if (proc.isLearning() || ! waiting.empty())
+        for (const auto& d : paramDefs()) if (auto l = proc.midiLabel (d.id); l.isNotEmpty()) map << d.id << "=" << l << ";";
+    if (proc.isLearning() != learning || waiting != learnTarget || map != shownMap)
+    {
+        learning = proc.isLearning(); learnTarget = waiting; shownMap = map;
+        overlay.repaint();
+    }
+}
+
+void LumnAudioProcessorEditor::LearnOverlay::paint (juce::Graphics& g)
+{
+    if (! ed.learning && ed.learnTarget.empty()) return;
+    std::function<void (juce::Component&)> visit = [&] (juce::Component& c)
+    {
+        for (auto* ch : c.getChildren())
+        {
+            if (ch == this || ! ch->isVisible()) continue;
+            const auto id = ch->getProperties()["learnId"].toString().toStdString();
+            if (id.empty()) { visit (*ch); continue; }
+            const bool isTarget = id == ed.learnTarget;
+            if (! ed.learning && ! isTarget) continue;
+            const auto r = getLocalArea (ch, ch->getLocalBounds()).toFloat().expanded (2.0f);
+            g.setColour (col::acc.withAlpha (isTarget ? 0.22f : 0.05f));
+            g.fillRoundedRectangle (r, 6.0f);
+            g.setColour (col::acc.withAlpha (isTarget ? 1.0f : 0.5f));
+            g.drawRoundedRectangle (r, 6.0f, isTarget ? 1.6f : 1.0f);
+            const auto cc = ed.proc.midiLabel (id).upToFirstOccurrenceOf (",", false, false);
+            const juce::String tag = isTarget ? juce::String ("TURN A KNOB") : cc;
+            if (tag.isNotEmpty())
+            {
+                const auto f = LnF::inter (W::bold, 6.5f, 0.6f);
+                const float tw = juce::GlyphArrangement::getStringWidth (f, tag) + 8.0f;
+                const juce::Rectangle<float> tr (r.getRight() - tw, r.getY() - 5.0f, tw, 11.0f);
+                g.setColour (col::lo);
+                g.fillRoundedRectangle (tr, 3.0f);
+                text (g, tr.getCentreX(), tr.getY() + 1.5f, tag, juce::Colours::white, 6.5f, W::bold, 0, 0.6f);
+            }
+        }
+    };
+    visit (ed.board);
 }
 
 //==============================================================================
-void LumnAudioProcessorEditor::paintLogo (juce::Graphics& g)
+void LumnAudioProcessorEditor::paintLogo (juce::Graphics& g) { drawWordmark (g, 24.0f, 16.0f); }
+
+/** The LUMN wordmark with its top-left at (left, top). Returns its width, grains included. */
+float LumnAudioProcessorEditor::drawWordmark (juce::Graphics& g, float left, float top)
 {
     juce::GlyphArrangement ga;
     ga.addLineOfText (LnF::inter (W::displayBlack, 50.0f, 0.5f), "LUMN", 0.0f, 0.0f);
     juce::Path t;
     ga.createPath (t);
     const auto b = t.getBounds();
-    t.applyTransform (juce::AffineTransform::translation (24.0f - b.getX(), 16.0f - b.getY()));
+    t.applyTransform (juce::AffineTransform::translation (left - b.getX(), top - b.getY()));
     const auto tb = t.getBounds();
     // a soft shadow, then the opal gradient
     g.setColour (col::acc.withAlpha (0.10f));
@@ -188,6 +278,7 @@ void LumnAudioProcessorEditor::paintLogo (juce::Graphics& g)
         g.setColour (col::opalAt (0.2f + k * 0.8f).withAlpha (1.0f - k * 0.45f));
         g.fillEllipse (x - r, y - r, r * 2.0f, r * 2.0f);
     }
+    return tb.getWidth() + 4.0f + 46.0f;
 }
 
 void LumnAudioProcessorEditor::paintBoard (juce::Graphics& g)

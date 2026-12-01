@@ -6,9 +6,9 @@ This copy of LUMN isn't signed by Apple or Microsoft yet, so your computer will 
 
 ## Mac (macOS 11 or later, Apple Silicon or Intel)
 
-1. Double-click **LUMN-0.2.1-mac.pkg**. If you got a .zip, double-click it first to get the .pkg.
+1. Double-click **LUMN-0.2.2-mac.pkg**. If you got a .zip, double-click it first to get the .pkg.
 2. macOS says it can't check the file for malware. That's because it isn't signed yet. Click **Done** (or **OK**).
-3. Open **System Settings > Privacy & Security**. Scroll down to the message about LUMN-0.2.1-mac.pkg and click **Open Anyway**. Enter your Mac password, then click **Open Anyway** again.
+3. Open **System Settings > Privacy & Security**. Scroll down to the message about LUMN-0.2.2-mac.pkg and click **Open Anyway**. Enter your Mac password, then click **Open Anyway** again.
    - On macOS 14 (Sonoma) or older, you can instead right-click the .pkg, choose **Open**, then click **Open**.
 4. Follow the installer. It installs:
    - **VST3:** for Ableton Live and most music apps
@@ -19,7 +19,7 @@ The first time you open the LUMN app, macOS asks to use the microphone. Say **OK
 
 ## Windows (10 or 11, 64-bit)
 
-1. Double-click **LUMN-0.2.1-windows.exe**. If you got a .zip, right-click it, choose **Extract All**, then open the .exe inside.
+1. Double-click **LUMN-0.2.2-windows.exe**. If you got a .zip, right-click it, choose **Extract All**, then open the .exe inside.
    - Your web browser may warn about the download first. Choose **Keep** (in Edge, click **...** then **Keep**, then **Show more > Keep anyway**).
 2. Windows shows **"Windows protected your PC"**. Click **More info**, then **Run anyway**.
 3. Click **Yes** when Windows asks for permission, then follow the installer. The plugin goes to `C:\Program Files\Common Files\VST3`, the folder every music app checks.
@@ -64,6 +64,30 @@ In Ableton Live, LUMN sits on an audio track, so the notes come from a MIDI trac
 To play it from a clip instead, draw the notes in a clip on that MIDI track. The info bar at the bottom of LUMN says when no notes are arriving yet.
 
 In Logic, put LUMN in a track's Audio FX, then choose a software instrument track from the **Side Chain** menu at the top of LUMN's window; that track's notes play LUMN. In the LUMN app, pick your keyboard under **Options > Audio/MIDI Settings**.
+
+## Use a MIDI controller
+
+Any keyboard or controller with knobs, faders or buttons can play LUMN's controls.
+
+**Knobs that follow the plugin.** Many controllers put a plugin's first eight controls on their knobs (in Live, the knobs that follow the selected device). In LUMN those are SIZE, DENSITY, SPRAY, POSITION, PITCH, TONE, BLOOM and MIX, so they work with no setup.
+
+**MIDI learn.** For anything else:
+
+1. Press **MIDI** at the top of LUMN, between COPY and UNDO. Every control gets an outline.
+2. Touch the control you want, then turn a knob, fader or button on your controller. The control shows its CC number.
+3. Do the same for more controls, then press **MIDI** again when you're done.
+
+You can also right-click any control and pick **MIDI Learn**. Right-click it again to **Forget MIDI**, or right-click **MIDI** to forget every knob. The knobs are saved with your set, so they come back when you open it.
+
+MIDI learn needs the controller's MIDI to reach LUMN. In Ableton Live:
+
+1. Make a MIDI track and set its **MIDI From** to your controller.
+2. Set its **MIDI To** to the track LUMN is on, then pick **LUMN** in the box under it.
+3. Set the MIDI track's **Monitor** to **In**.
+
+In the LUMN app, pick your controller under **Options > Audio/MIDI Settings**.
+
+Click the LUMN logo at the top left for these tips inside LUMN, with the version you have.
 
 ## Updating
 

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(LUMN VERSION 0.2.1 LANGUAGES C CXX)
+project(LUMN VERSION 0.2.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -69,6 +69,7 @@ if(LUMN_BUILD_PLUGIN)
         Source/gui/LumnLookAndFeel.cpp
         Source/gui/Widgets.cpp
         Source/gui/Display.cpp
+        Source/gui/AboutSplash.cpp
         Source/gui/Panels.cpp
         Source/gui/PresetBar.cpp)
 

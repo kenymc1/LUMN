@@ -21,6 +21,7 @@ FreezePad::FreezePad (LumnAudioProcessor& p) : proc (p)
     latch.setTooltip ("LATCH: on, a tap on HOLD freezes and the next tap lets go. Off, HOLD freezes only while you press it.");
     latch.onClick = [this] { proc.setLatch (! proc.getLatch()); update(); };
     addAndMakeVisible (latch);
+    markLearnable (*this, "freeze");
     update();
 }
 
@@ -36,8 +37,9 @@ void FreezePad::set (bool v)
     if (attach) attach->setValueAsCompleteGesture (v ? 1.0f : 0.0f);
 }
 
-void FreezePad::mouseDown (const juce::MouseEvent&)
+void FreezePad::mouseDown (const juce::MouseEvent& e)
 {
+    if (isMenuClick (e)) { showMidiMenu (*this, "freeze"); return; }
     if (proc.getLatch()) set (! on);
     else { holding = true; set (true); }
 }
@@ -144,6 +146,7 @@ GoButton::GoButton (LumnAudioProcessor& p) : proc (p)
 {
     setTooltip (def ("rise_go").tip);
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    markLearnable (*this, "rise_go");
 }
 
 GoButton::~GoButton() { stopTimer(); if (down || waitingToRelease) release(); }
@@ -153,8 +156,9 @@ bool GoButton::hitTest (int x, int y)
     return getLocalBounds().toFloat().getCentre().getDistanceFrom ({ (float) x, (float) y }) < (float) getWidth() * 0.5f;
 }
 
-void GoButton::mouseDown (const juce::MouseEvent&)
+void GoButton::mouseDown (const juce::MouseEvent& e)
 {
+    if (isMenuClick (e)) { showMidiMenu (*this, "rise_go"); return; }
     if (waitingToRelease) { stopTimer(); release(); }
     // GO is a press: up while you hold it, so the engine sees one start (or one stop) per press
     if (auto* prm = proc.apvts.getParameter ("rise_go"))

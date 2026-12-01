@@ -5,6 +5,7 @@
 #include "gui/Display.h"
 #include "gui/Panels.h"
 #include "gui/PresetBar.h"
+#include "gui/AboutSplash.h"
 
 /** LUMN's window. Everything sits on a 1000 x 700 board that scales with the window. */
 class LumnAudioProcessorEditor final : public juce::AudioProcessorEditor, private juce::Timer
@@ -29,8 +30,19 @@ private:
         LumnAudioProcessorEditor& ed;
     };
 
+    /** MIDI learn: outlines every control while MIDI is on, with its CC, and marks the one waiting for a knob. */
+    class LearnOverlay final : public juce::Component
+    {
+    public:
+        explicit LearnOverlay (LumnAudioProcessorEditor& e) : ed (e) { setInterceptsMouseClicks (false, false); }
+        void paint (juce::Graphics&) override;
+        LumnAudioProcessorEditor& ed;
+    };
+
     void paintBoard (juce::Graphics&);
     void paintLogo (juce::Graphics&);
+    static float drawWordmark (juce::Graphics&, float left, float top);
+    static lumn::ui::AboutInfo makeAboutInfo();
     void timerCallback() override;
     juce::String hoverText() const;
 
@@ -53,10 +65,18 @@ private:
     lumn::ui::FreezePad freeze;
     lumn::ui::Knob mix, tone, bloom, width;
     lumn::ui::MoodRow moods;
+    LearnOverlay overlay { *this };
+    lumn::ui::LogoHotspot logoHotspot;
+    lumn::ui::AboutSplash about;
 
     juce::String info, tempoText;
     bool tempoSync = false, inSample = false, inKeys = true;   // inKeys starts true so the first tick dims RELEASE
     float inLevel = 0.0f, outLevel = 0.0f;
+    bool learning = false;
+    std::string learnTarget;
+    juce::String shownMap;
+    int seenLearn = 0;
+    juce::uint32 learnedUntil = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LumnAudioProcessorEditor)
 };

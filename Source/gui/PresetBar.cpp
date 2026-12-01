@@ -5,7 +5,7 @@ namespace lumn::ui
 {
 PresetBar::PresetBar (LumnAudioProcessor& p) : proc (p)
 {
-    for (auto* b : { &prev, &next, &saveButton, &dice, &copy, &undo, &redo })
+    for (auto* b : std::initializer_list<juce::TextButton*> { &prev, &next, &saveButton, &dice, &copy, &undo, &redo, &midi })
     {
         styleChip (*b, 10.0f, false);
         addAndMakeVisible (b);
@@ -20,6 +20,10 @@ PresetBar::PresetBar (LumnAudioProcessor& p) : proc (p)
     copy.onClick = [this] { copyMenu(); };
     undo.onClick = [this] { proc.undo(); refresh(); };
     redo.onClick = [this] { proc.redo(); refresh(); };
+    midi.setClickingTogglesState (false);
+    midi.onClick = [this] { proc.setLearning (! proc.isLearning()); refresh(); };
+    midi.setTooltip ("MIDI LEARN: press MIDI, touch a control, then turn a knob, fader or button on your keyboard. Press MIDI again when you're done. Right-click MIDI to forget them all, or right-click any control for its own menu.");
+    midi.onMenu = [this] { midiMenu(); };
     prev.setTooltip ("Previous preset.");
     next.setTooltip ("Next preset.");
     saveButton.setTooltip ("Save these settings as your own preset.");
@@ -53,6 +57,7 @@ void PresetBar::resized()
     dice.setBounds (394, 0, 72, 26);
     for (int i = 0; i < 4; ++i) snaps[(size_t) i].setBounds (600 + i * 34, 0, 28, 26);
     copy.setBounds (738, 0, 46, 26);
+    midi.setBounds (800, 0, 50, 26);
     undo.setBounds (864, 0, 48, 26);
     redo.setBounds (918, 0, 50, 26);
 }
@@ -78,6 +83,23 @@ void PresetBar::refresh()
     }
     undo.setEnabled (proc.canUndo());
     redo.setEnabled (proc.canRedo());
+    if (midi.getToggleState() != proc.isLearning()) midi.setToggleState (proc.isLearning(), juce::dontSendNotification);
+}
+
+void PresetBar::midiMenu()
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("MIDI LEARN");
+    m.addItem (1, proc.isLearning() ? "Stop learning" : "Start learning");
+    m.addItem (2, "Forget every knob", proc.hasMidiMap());
+    juce::Component::SafePointer<PresetBar> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&midi), [safe] (int r)
+    {
+        if (safe == nullptr) return;
+        if (r == 1) safe->proc.setLearning (! safe->proc.isLearning());
+        else if (r == 2) safe->proc.clearMidiMap();
+        safe->refresh();
+    });
 }
 
 void PresetBar::paint (juce::Graphics& g)

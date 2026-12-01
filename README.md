@@ -12,9 +12,13 @@ A granular texture engine by McEastlandAudio, in the same family as HITT, CKT an
 - **FREEZE:** HOLD catches what is playing and keeps it ringing. With LATCH off it holds only while you press.
 - **MASTER:** MIX, TONE (dark to bright), BLOOM (a soft wash behind the grains) and WIDTH.
 - **KEYS:** play the cloud from a MIDI keyboard or clip. Each note plays it at its pitch (C3 as it is), up to 8 notes at once, with RELEASE, the sustain pedal and pitch bend.
+- **MIDI:** MIDI learn for any keyboard or controller. Press **MIDI** at the top, touch a control, then turn a knob, fader or button on your controller; or right-click any control and pick **MIDI Learn**. The knobs are saved with your set. Controllers that follow the plugin land on the first eight controls: SIZE, DENSITY, SPRAY, POSITION, PITCH, TONE, BLOOM and MIX.
+- **About:** click the LUMN logo for the version and quick tips on MIDI controllers. Click anywhere or press Esc to close it.
 - **MOOD:** PAD, RISE, ATMOS and SHIMMER set the whole cloud in one tap. **GO** builds a riser over 1, 2, 4 or 8 bars, in time with your track, and lands on the drop.
 
-VST3 and standalone on Mac and Windows, Audio Unit on Mac. It's an audio effect, so it goes on audio tracks, returns or after a synth. For KEYS, send it notes from a MIDI track (see INSTALL.md). Every control can be automated.
+![MIDI learn](docs/screenshots/lumn-midi-learn.png)
+
+VST3 and standalone on Mac and Windows, Audio Unit on Mac. It's an audio effect, so it goes on audio tracks, returns or after a synth. For KEYS and MIDI learn, send it MIDI from a MIDI track (see INSTALL.md). Every control can be automated.
 
 ## Presets, snapshots, undo
 

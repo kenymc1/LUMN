@@ -7,6 +7,38 @@ namespace lumn::ui
 using APVTS = juce::AudioProcessorValueTreeState;
 const ParamDef& def (const std::string& id);
 
+/** The right-click menu every control shares: MIDI Learn, Forget MIDI, Cancel. */
+void showMidiMenu (juce::Component& from, const std::string& paramId);
+/** True for a right-click (or ctrl-click on a Mac), which opens the MIDI menu instead of moving the control. */
+inline bool isMenuClick (const juce::MouseEvent& e) { return e.mods.isPopupMenu(); }
+/** Marks a component as the on-screen home of a parameter, so MIDI learn can outline it. */
+inline void markLearnable (juce::Component& c, const std::string& paramId) { c.getProperties().set ("learnId", juce::String (paramId)); }
+
+/** A slider whose right-click opens the MIDI menu. */
+class LearnSlider : public juce::Slider
+{
+public:
+    std::string learnId;
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override { if (! menuClick) juce::Slider::mouseDrag (e); }
+    void mouseUp (const juce::MouseEvent& e) override;
+private:
+    bool menuClick = false;
+};
+
+/** A button whose right-click opens the MIDI menu for its parameter. */
+class LearnButton : public juce::TextButton
+{
+public:
+    LearnButton (const juce::String& label, std::string paramId) : juce::TextButton (label), learnId (std::move (paramId)) {}
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override { if (! menuClick) juce::TextButton::mouseDrag (e); }
+    void mouseUp (const juce::MouseEvent& e) override;
+    const std::string learnId;
+private:
+    bool menuClick = false;
+};
+
 /** A rotary knob bound to one parameter: title above, value below. */
 class Knob : public juce::Component, public juce::SettableTooltipClient
 {
@@ -21,7 +53,7 @@ public:
     int titleH = 12, valueH = 14;
     bool showTitle = true, showValue = true, brightValue = false;
     juce::Colour titleColour = col::label;
-    juce::Slider slider;
+    LearnSlider slider;
     const std::string id;
 private:
     juce::String title;
@@ -30,7 +62,7 @@ private:
 };
 
 /** A switch bound to an on/off parameter. */
-class ParamToggle final : public juce::TextButton
+class ParamToggle final : public LearnButton
 {
 public:
     ParamToggle (APVTS& s, const std::string& paramId, juce::String text);

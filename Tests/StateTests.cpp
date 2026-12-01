@@ -1,6 +1,8 @@
 // LUMN - tests on LUMN's own processor (not through a host): loading and clearing a sound for SAMPLE mode,
-// UNDO and REDO of both, and how a cleared sound saves with the set. Run: ./LumnStateTests
+// UNDO and REDO of both, how a cleared sound saves with the set, MIDI learn, and the About splash.
+// Run: ./LumnStateTests (LUMN_SHOTS=/some/dir also saves pictures of the window there)
 #include "PluginProcessor.h"
+#include "PluginEditor.h"
 #include <cstdio>
 
 static int failures = 0, checks = 0;
@@ -39,6 +41,38 @@ static float play (LumnAudioProcessor& p, double seconds)
 }
 
 static juce::String path (LumnAudioProcessor& p) { return p.apvts.state.getProperty ("samplePath").toString(); }
+
+#if JUCE_LINUX
+namespace juce::detail { bool dispatchNextMessageOnSystemQueue (bool returnIfNoPendingMessages); }
+
+static void waitMs (int ms)
+{
+    // runs the message loop for a while, so timers and fades can happen (the plugin build has no modal loops)
+    const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) ms;
+    while (juce::Time::getMillisecondCounter() < end)
+        if (! juce::detail::dispatchNextMessageOnSystemQueue (true))
+            juce::Thread::sleep (2);
+}
+
+template <typename T> static T* findChild (juce::Component& c)
+{
+    if (auto* t = dynamic_cast<T*> (&c)) return t;
+    for (auto* k : c.getChildren()) if (auto* t = findChild<T> (*k)) return t;
+    return nullptr;
+}
+
+/** With LUMN_SHOTS=/some/dir set, saves a picture of the window there. */
+static void shot (juce::Component& c, const char* name)
+{
+    const auto dir = juce::SystemStats::getEnvironmentVariable ("LUMN_SHOTS", {});
+    if (dir.isEmpty()) return;
+    auto img = c.createComponentSnapshot (c.getLocalBounds(), true, 1.0f);
+    auto f = juce::File (dir).getChildFile (name);
+    f.deleteFile();
+    juce::FileOutputStream os (f);
+    juce::PNGImageFormat().writeImageToStream (img, os);
+}
+#endif
 
 int main()
 {
@@ -111,6 +145,106 @@ int main()
     p.setStateInformation (stopped.getData(), (int) stopped.getSize());
     CHECK (p.getPlain ("stop") > 0.5f && play (p, 1.0) < 1.0e-5f, "a set saved stopped opens stopped");
     p.setParamPlain ("stop", 0.0f);
+
+    std::printf ("MIDI LEARN\n");
+    {
+        auto sendCc = [&p] (int ch, int cc, int value)
+        {
+            juce::AudioBuffer<float> buf (2, 512);
+            buf.clear();
+            juce::MidiBuffer m;
+            m.addEvent (juce::MidiMessage::controllerEvent (ch, cc, value), 0);
+            p.processBlock (buf, m);
+        };
+        const auto& defs = lumn::paramDefs();
+        const char* first[] = { "grain_size", "density", "spray", "position", "pitch", "tone", "bloom", "mix" };
+        bool order = defs.size() > 8;
+        for (int i = 0; i < 8 && order; ++i) order = defs[(size_t) i].id == first[i];
+        CHECK (order, "the first eight controls are SIZE, DENSITY, SPRAY, POSITION, PITCH, TONE, BLOOM and MIX");
+
+        sendCc (1, 21, 127);
+        CHECK (p.getPlain ("spray") != p.apvts.getParameter ("spray")->convertFrom0to1 (1.0f) && p.midiLabel ("spray").isEmpty(), "a CC does nothing until it is learned");
+        p.learnFor ("spray");
+        CHECK (p.learningParam() == "spray", "right-click MIDI Learn waits for a knob");
+        sendCc (1, 21, 127);
+        CHECK (p.learningParam().empty() && p.midiLabel ("spray") == "CC 21", "turning a knob takes it over (%s)", p.midiLabel ("spray").toRawUTF8());
+        CHECK (std::abs (p.apvts.getParameter ("spray")->getValue() - 1.0f) < 1.0e-3f, "and moves SPRAY with it");
+        sendCc (1, 21, 0);
+        CHECK (p.apvts.getParameter ("spray")->getValue() < 1.0e-3f, "all the way down too");
+        p.learnFor ("mix");
+        sendCc (1, 21, 64);
+        CHECK (p.midiLabel ("mix") == "CC 21" && p.midiLabel ("spray").isEmpty(), "learning the same knob for MIX moves it off SPRAY");
+        p.learnFor ("freeze");
+        sendCc (2, 64, 127);
+        CHECK (p.midiLabel ("freeze") == "CC 64, channel 2" && p.getPlain ("freeze") > 0.5f, "a button on channel 2 can hold FREEZE");
+        sendCc (2, 64, 0);
+        p.learnFor ("stop");
+        sendCc (1, 123, 0);
+        CHECK (p.midiLabel ("stop").isEmpty() && p.learningParam() == "stop", "all-notes-off is never learned");
+        p.cancelLearn();
+
+        p.setLearning (true);
+        p.apvts.getParameter ("bloom")->beginChangeGesture();
+        p.apvts.getParameter ("bloom")->endChangeGesture();
+        CHECK (p.learningParam() == "bloom", "with MIDI on, touching a control picks it");
+        sendCc (1, 22, 10);
+        CHECK (p.midiLabel ("bloom") == "CC 22" && p.isLearning(), "and MIDI stays on for the next one");
+        p.setLearning (false);
+
+        juce::MemoryBlock mapped;
+        p.getStateInformation (mapped);
+        p.clearMidiMap();
+        CHECK (! p.hasMidiMap(), "forget all clears every knob");
+        p.setStateInformation (mapped.getData(), (int) mapped.getSize());
+        CHECK (p.midiLabel ("mix") == "CC 21" && p.midiLabel ("bloom") == "CC 22" && p.midiLabel ("freeze") == "CC 64, channel 2",
+               "the knobs are saved with the set and come back");
+        p.forgetMidi ("mix");
+        sendCc (1, 21, 0);
+        CHECK (p.midiLabel ("mix").isEmpty() && p.getPlain ("mix") > 1.0f, "Forget MIDI lets go of one control");
+        p.clearMidiMap();
+    }
+
+   #if JUCE_LINUX   // the window checks run on Linux, where CI runs the tests
+    std::printf ("ABOUT and the MIDI view\n");
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        ed->setSize (1000, 700);
+        auto* logo = findChild<lumn::ui::LogoHotspot> (*ed);
+        auto* about = findChild<lumn::ui::AboutSplash> (*ed);
+        CHECK (logo != nullptr && about != nullptr && ! about->isVisible(), "the window has a logo button and a hidden About splash");
+        CHECK (logo != nullptr && logo->getBounds().contains (100, 40), "the button sits over the LUMN logo, not the McEastlandAudio name");
+        if (logo != nullptr && about != nullptr)
+        {
+            logo->onClick();
+            waitMs (600);
+            CHECK (about->isVisible() && about->getAlpha() > 0.99f, "clicking the logo opens About");
+            shot (*ed, "lumn-about.png");
+            about->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+            waitMs (400);
+            CHECK (! about->isVisible(), "Esc closes it");
+            logo->onClick();
+            waitMs (600);
+            about->mouseUp (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), {}, {}, 1.0f, 0, 0, 0, 0,
+                                              about, about, juce::Time::getCurrentTime(), {}, juce::Time::getCurrentTime(), 1, false));
+            waitMs (400);
+            CHECK (! about->isVisible(), "a click anywhere closes it too");
+        }
+        p.setParamPlain ("mix", 100.0f);
+        juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer m;
+        m.addEvent (juce::MidiMessage::controllerEvent (1, 21, 64), 0);
+        p.learnFor ("mix");
+        p.processBlock (buf, m);
+        p.setLearning (true);
+        p.learnFor ("density");
+        waitMs (500);
+        CHECK (p.isLearning() && p.learningParam() == "density" && p.midiLabel ("mix") == "CC 21", "the MIDI view has something to show");
+        shot (*ed, "lumn-midi-learn.png");
+        p.setLearning (false);
+        p.clearMidiMap();
+        waitMs (300);
+        shot (*ed, "lumn-main.png");
+    }
+   #endif
 
     a.deleteFile(); b.deleteFile();
     std::printf ("\n%d checks, %d failed\n", checks, failures);

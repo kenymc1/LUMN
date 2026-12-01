@@ -1,4 +1,5 @@
 #include "Widgets.h"
+#include "../PluginProcessor.h"
 
 namespace lumn::ui
 {
@@ -13,6 +14,55 @@ void styleChip (juce::Button& b, float fontSize, bool dark)
 {
     if (fontSize > 0.0f) b.getProperties().set ("fontSize", fontSize);
     b.getProperties().set ("dark", dark);
+}
+
+// ============================================================================ MIDI learn
+void showMidiMenu (juce::Component& from, const std::string& paramId)
+{
+    auto* ed = from.findParentComponentOfClass<juce::AudioProcessorEditor>();
+    auto* proc = ed != nullptr ? dynamic_cast<LumnAudioProcessor*> (ed->getAudioProcessor()) : nullptr;
+    if (proc == nullptr || findDef (paramId) == nullptr) return;
+
+    const auto mapped = proc->midiLabel (paramId);
+    const bool waiting = proc->learningParam() == paramId;
+    juce::PopupMenu m;
+    m.addSectionHeader (juce::String (def (paramId).name).toUpperCase());
+    if (waiting) m.addItem (3, "Cancel MIDI learn");
+    else         m.addItem (1, mapped.isEmpty() ? "MIDI Learn" : "MIDI Learn again");
+    if (mapped.isNotEmpty()) m.addItem (2, "Forget MIDI (" + mapped + ")");
+
+    juce::Component::SafePointer<juce::AudioProcessorEditor> safe (ed);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&from), [safe, proc, paramId] (int r)
+    {
+        if (safe == nullptr) return;
+        if (r == 1) proc->learnFor (paramId);
+        else if (r == 2) proc->forgetMidi (paramId);
+        else if (r == 3) proc->cancelLearn();
+    });
+}
+
+void LearnSlider::mouseDown (const juce::MouseEvent& e)
+{
+    menuClick = isMenuClick (e);
+    if (menuClick) { showMidiMenu (*this, learnId); return; }
+    juce::Slider::mouseDown (e);
+}
+void LearnSlider::mouseUp (const juce::MouseEvent& e)
+{
+    if (menuClick) { menuClick = false; return; }
+    juce::Slider::mouseUp (e);
+}
+
+void LearnButton::mouseDown (const juce::MouseEvent& e)
+{
+    menuClick = isMenuClick (e);
+    if (menuClick) { showMidiMenu (*this, learnId); return; }
+    juce::TextButton::mouseDown (e);
+}
+void LearnButton::mouseUp (const juce::MouseEvent& e)
+{
+    if (menuClick) { menuClick = false; return; }
+    juce::TextButton::mouseUp (e);
 }
 
 // ============================================================================ Knob
@@ -30,6 +80,8 @@ Knob::Knob (APVTS& s, const std::string& paramId, juce::String t)
     slider.setDoubleClickReturnValue (true, def (paramId).def);
     setTooltip (def (paramId).tip);
     slider.setTooltip (def (paramId).tip);
+    slider.learnId = paramId;
+    markLearnable (*this, paramId);
 }
 
 void Knob::resized()
@@ -61,8 +113,9 @@ void Knob::paint (juce::Graphics& g)
 
 // ============================================================================ ParamToggle
 ParamToggle::ParamToggle (APVTS& s, const std::string& paramId, juce::String t)
-    : juce::TextButton (t), id (paramId)
+    : LearnButton (t, paramId), id (paramId)
 {
+    markLearnable (*this, paramId);
     setClickingTogglesState (true);
     attach = std::make_unique<APVTS::ButtonAttachment> (s, paramId, *this);
     setTooltip (def (paramId).tip);
@@ -75,7 +128,7 @@ ChoiceChips::ChoiceChips (APVTS& s, const std::string& paramId, juce::StringArra
     const auto& d = def (paramId);
     for (int i = 0; i < (int) d.choices.size(); ++i)
     {
-        auto* b = buttons.add (new juce::TextButton (i < labels.size() ? labels[i] : juce::String (d.choices[(size_t) i]).toUpperCase()));
+        auto* b = buttons.add (new LearnButton (i < labels.size() ? labels[i] : juce::String (d.choices[(size_t) i]).toUpperCase(), paramId));
         b->setTooltip (d.tip);
         styleChip (*b);
         b->onClick = [this, i] { if (attach) attach->setValueAsCompleteGesture ((float) i); };
@@ -83,6 +136,7 @@ ChoiceChips::ChoiceChips (APVTS& s, const std::string& paramId, juce::StringArra
     }
     attach = std::make_unique<juce::ParameterAttachment> (*s.getParameter (paramId), [this] (float v) { update (v); });
     attach->sendInitialUpdate();
+    markLearnable (*this, paramId);
 }
 
 void ChoiceChips::update (float v)
@@ -111,10 +165,12 @@ ChoiceBox::ChoiceBox (APVTS& s, const std::string& paramId) : id (paramId)
     attach->sendInitialUpdate();
     setTooltip (def (paramId).tip);
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    markLearnable (*this, paramId);
 }
 
-void ChoiceBox::mouseDown (const juce::MouseEvent&)
+void ChoiceBox::mouseDown (const juce::MouseEvent& e)
 {
+    if (isMenuClick (e)) { showMidiMenu (*this, id); return; }
     const auto& d = def (id);
     juce::PopupMenu m;
     for (int i = 0; i < (int) d.choices.size(); ++i)

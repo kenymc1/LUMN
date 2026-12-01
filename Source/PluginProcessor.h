@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "dsp/Engine.h"
@@ -90,6 +91,23 @@ public:
 
     lumn::EngineParams readParams() const;
 
+    // ---- MIDI learn: press MIDI and touch a control, or right-click one, then move a knob, fader or button on your controller
+    void setLearning (bool on);
+    bool isLearning() const { return learning.load(); }
+    /** Arms one control for MIDI learn (from its right-click menu). */
+    void learnFor (const std::string& id);
+    void cancelLearn() { learnParam.store (-1); }
+    void forgetMidi (const std::string& id);
+    void clearMidiMap();
+    /** The parameter waiting for a CC, or empty. */
+    std::string learningParam() const;
+    /** "CC 21" (with the channel when it isn't 1), or empty when nothing drives it. */
+    juce::String midiLabel (const std::string& id) const;
+    /** Goes up by one each time a CC is learned, so the screen can say so. */
+    int learnCount() const { return learnSerial.load(); }
+    std::string lastLearned() const;
+    bool hasMidiMap() const;
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
@@ -127,6 +145,15 @@ private:
     bool applyingBulk = false;
     juce::Random random;
     std::shared_ptr<const lumn::SampleData> keepAlive[2];   // so a replaced sample is never freed on the audio thread
+
+    void handleMidiLearn (const juce::MidiBuffer&);
+    juce::ValueTree midiMapTree() const;
+    void loadMidiMap (const juce::ValueTree&);
+    std::vector<juce::RangedAudioParameter*> rangedParams;   // in paramDefs() order
+    static constexpr int numCcSlots = 16 * 128;               // channel x controller, holding a parameter index or -1
+    std::array<std::atomic<int>, numCcSlots> ccMap;
+    std::atomic<int> learnParam { -1 }, lastLearnedParam { -1 }, learnSerial { 0 };
+    std::atomic<bool> learning { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LumnAudioProcessor)
 };

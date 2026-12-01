@@ -106,9 +106,27 @@ inline const std::vector<ParamDef>& paramDefs()
            "STOP: fades the cloud and its tail out and keeps it quiet. Press PLAY to start it again. Your dry sound still passes.");
         B ("follow", "Follow", true,
            "FOLLOW: the cloud plays while your DAW plays and fades out when you press stop there. Turn it off to keep the cloud going with the DAW stopped. In KEYS mode your notes decide.");
+
+        // The eight that matter most come first, so a controller that maps the first eight parameters by itself
+        // (like the Komplete Kontrol S49 in Ableton Live) puts them on its eight knobs. The order is only for hosts:
+        // sessions, presets, snapshots and MIDI learn find every parameter by its name, so moving them breaks nothing.
+        static const char* const firstEight[] = { "grain_size", "density", "spray", "position", "pitch", "tone", "bloom", "mix" };
+        auto rank = [] (const P& p)
+        {
+            for (int i = 0; i < 8; ++i) if (p.id == firstEight[i]) return i;
+            return 8;
+        };
+        std::stable_sort (d.begin(), d.end(), [&] (const P& a, const P& b) { return rank (a) < rank (b); });
         return d;
     }();
     return defs;
+}
+
+inline int paramIndex (const std::string& id)
+{
+    const auto& d = paramDefs();
+    for (size_t i = 0; i < d.size(); ++i) if (d[i].id == id) return (int) i;
+    return -1;
 }
 
 inline const ParamDef* findDef (const std::string& id)
