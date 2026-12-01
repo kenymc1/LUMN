@@ -76,7 +76,7 @@ jobs:
           mkdir -p ~/Library/Audio/Plug-Ins/Components
           cp -R build/LUMN_artefacts/$BUILD_TYPE/AU/LUMN.component ~/Library/Audio/Plug-Ins/Components/
           killall -9 AudioComponentRegistrar || true
-          auval -v aufx Lum1 McEm
+          auval -v aumf Lum1 McEm
       # Signing runs only when the repository has these secrets. Without them the
       # installer is unsigned, which is fine for testing on your own Mac.
       - name: Import signing certificates

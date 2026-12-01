@@ -20,7 +20,7 @@ juce::String formatValue (const ParamDef& d, float v)
 /** Parameters that are a press, not a setting: undo, presets and snapshots leave them alone. */
 bool isAction (const std::string& id) { return id == "freeze" || id == "rise_go"; }
 /** Parameters that belong to the session rather than to a sound. */
-bool isSession (const std::string& id) { return id == "source" || id == "in_gain" || id == "out_gain"; }
+bool isSession (const std::string& id) { return id == "source" || id == "in_gain" || id == "out_gain" || id == "keys"; }
 
 constexpr double kMaxSampleSeconds = 120.0;
 } // namespace
@@ -112,10 +112,11 @@ EngineParams LumnAudioProcessor::readParams() const
     e.mix = v ("mix") * 0.01f; e.tone = v ("tone") * 0.01f; e.bloom = v ("bloom") * 0.01f; e.width = v ("width") * 0.01f;
     e.inDb = v ("in_gain"); e.outDb = v ("out_gain");
     e.riseBarsIndex = i ("rise_bars"); e.go = b ("rise_go");
+    e.keys = b ("keys"); e.releaseS = v ("release");
     return e;
 }
 
-void LumnAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void LumnAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
     const int ins = getTotalNumInputChannels(), outs = getTotalNumOutputChannels();
@@ -133,7 +134,8 @@ void LumnAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             if (auto q = pos->getPpqPosition()) t.ppq = *q; else t.playing = false;
             if (auto sig = pos->getTimeSignature()) { t.numerator = std::max (1, sig->numerator); t.denominator = std::max (1, sig->denominator); }
         }
-    engine.process (buffer, readParams(), t);
+    engine.process (buffer, readParams(), t, &midi);
+    midi.clear();
 }
 
 //==============================================================================

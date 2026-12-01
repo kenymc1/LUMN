@@ -10,9 +10,10 @@ A granular texture engine by McEastlandAudio, in the same family as HITT, CKT an
 - **PITCH:** PITCH, DRIFT and REVERSE, plus LAYERS that stack the cloud an octave down, a fifth up, an octave up and an octave and a fifth up. SNAP keeps grains on major, minor or pentatonic steps, or on octaves only.
 - **FREEZE:** HOLD catches what is playing and keeps it ringing. With LATCH off it holds only while you press.
 - **MASTER:** MIX, TONE (dark to bright), BLOOM (a soft wash behind the grains) and WIDTH.
+- **KEYS:** play the cloud from a MIDI keyboard or clip. Each note plays it at its pitch (C3 as it is), up to 8 notes at once, with RELEASE, the sustain pedal and pitch bend.
 - **MOOD:** PAD, RISE, ATMOS and SHIMMER set the whole cloud in one tap. **GO** builds a riser over 1, 2, 4 or 8 bars, in time with your track, and lands on the drop.
 
-VST3 and standalone on Mac and Windows, Audio Unit on Mac. It's an audio effect, so it goes on audio tracks, returns or after a synth. Every control can be automated.
+VST3 and standalone on Mac and Windows, Audio Unit on Mac. It's an audio effect, so it goes on audio tracks, returns or after a synth. For KEYS, send it notes from a MIDI track (see INSTALL.md). Every control can be automated.
 
 ## Presets, snapshots, undo
 
@@ -23,7 +24,7 @@ VST3 and standalone on Mac and Windows, Audio Unit on Mac. It's an audio effect,
 - **ATMOSPHERES:** Fog Bank, Night Air, Shimmer Field, Underwater, Ghost Room, Weather
 - **TEXTURES:** Glitter, Stutter Dust, Tape Smear, Grain Rain, Octave Blur
 
-Save your own with SAVE, press **DICE** for a fresh take on the current sound, use four snapshots A to D, and UNDO and REDO. Presets keep your source, input and output levels as they are.
+Save your own with SAVE, press **DICE** for a fresh take on the current sound, use four snapshots A to D, and UNDO and REDO. Presets keep your source, KEYS, input and output levels as they are.
 
 ## Building
 
@@ -36,8 +37,8 @@ cmake --build build --config Release
 
 Tests:
 
-- `LumnDspTests`: the grain engine (grain windows, snap, live and sample clouds, freeze, pitch and reverse, every block size, mono, scan and the riser).
-- `LumnHostTest path/to/LUMN.vst3`: loads the VST3 the way a DAW does, plays audio through it at three sample rates, automates it, runs GO with a host clock, plays every preset, saves and reloads it with a sample, and opens the screen.
-- `LumnUiPreview path/to/LUMN.vst3 [seconds] [width] ["Param Name=0..1" ...] [view=0..1] [latch=0..1] [sample=file.wav]`: opens the screen with music playing through it.
+- `LumnDspTests`: the grain engine (grain windows, snap, live and sample clouds, freeze, pitch and reverse, every block size, mono, scan, the riser, and KEYS with release, sustain and voice stealing).
+- `LumnHostTest path/to/LUMN.vst3`: loads the VST3 the way a DAW does, plays audio through it at three sample rates, automates it, runs GO with a host clock, plays notes in KEYS mode, plays every preset, saves and reloads it with a sample, and opens the screen.
+- `LumnUiPreview path/to/LUMN.vst3 [seconds] [width] ["Param Name=0..1" ...] [view=0..1] [latch=0..1] [sample=file.wav] [notes=1]`: opens the screen with music playing through it.
 
 Installers are built on GitHub Actions: every push runs the Linux build and tests; press **Run workflow** on the Actions tab for the Mac .pkg and Windows .exe. See INSTALL.md for installing.

@@ -1,6 +1,7 @@
 // LUMN - opens the built LUMN.vst3 in a window and plays a chord through it in real time, at 140 BPM,
 // so the grain cloud, spectrum and controls can be checked (and screenshotted) without a DAW.
-// Usage: LumnUiPreview /path/to/LUMN.vst3 [seconds] [width] [Param Name=0..1 ...] [view=0..1] [latch=0..1] [sample=/path/to.wav] [shot=out.png]
+// Usage: LumnUiPreview /path/to/LUMN.vst3 [seconds] [width] [Param Name=0..1 ...] [view=0..1] [latch=0..1] [sample=/path/to.wav] [notes=1] [shot=out.png]
+// notes=1 holds a C minor chord on the MIDI input, for KEYS mode.
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cstdio>
@@ -72,6 +73,9 @@ public:
                                          + 0.2 * pl * std::sin (tau * m * t));
                 buf.setSample (0, i, x); buf.setSample (1, i, x);
             }
+            midi.clear();
+            if (pos == 0 && sendNotes)
+                for (int nn : { 48, 63, 67 }) midi.addEvent (juce::MidiMessage::noteOn (1, nn, 0.8f), 0);
             plug.processBlock (buf, midi);
             pos += block;
             head.ppq = (double) pos / sr * (140.0 / 60.0);
@@ -80,6 +84,7 @@ public:
             if (wait > 0) juce::Thread::sleep ((int) wait);
         }
     }
+    bool sendNotes = false;
 private:
     juce::AudioPluginInstance& plug;
     double sr;
@@ -105,6 +110,7 @@ int main (int argc, char** argv)
 
     juce::StringPairArray look;
     juce::String shotPath, samplePath;
+    bool wantNotes = false;
     for (int a = 4; a < argc; ++a)
     {
         const auto kv = juce::String (argv[a]);
@@ -112,6 +118,7 @@ int main (int argc, char** argv)
         if (name == "view") { look.set ("uiView", value); continue; }
         if (name == "latch") { look.set ("uiLatch", value); continue; }
         if (name == "shot") { shotPath = value; continue; }
+        if (name == "notes") { wantNotes = value.getIntValue() != 0; continue; }
         if (name == "sample") { samplePath = juce::File::getCurrentWorkingDirectory().getChildFile (value).getFullPathName(); continue; }
         bool found = false;
         for (auto* p : inst->getParameters())
@@ -135,6 +142,7 @@ int main (int argc, char** argv)
     Head head;
     inst->setPlayHead (&head);
     Player player (*inst, sr, head);
+    player.sendNotes = wantNotes;
     player.startThread();
     juce::DocumentWindow win ("LUMN", juce::Colours::black, 0, false);
     win.setUsingNativeTitleBar (false);

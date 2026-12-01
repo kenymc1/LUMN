@@ -45,7 +45,8 @@ struct Run
 
 /** Feeds `seconds` of input through an engine block by block. onBlock may change the params and transport before each block. */
 static Run run (Engine& e, EngineParams p, double seconds, double inputUntil,
-                std::function<void (int pos, EngineParams&, Transport&)> onBlock = {}, Transport t = {})
+                std::function<void (int pos, EngineParams&, Transport&)> onBlock = {}, Transport t = {},
+                std::function<void (int pos, int len, juce::MidiBuffer&)> onMidi = {})
 {
     const int total = (int) (kSr * seconds);
     Run r;
@@ -61,7 +62,9 @@ static Run run (Engine& e, EngineParams p, double seconds, double inputUntil,
             buf.setSample (0, i, x);
             buf.setSample (1, i, x);
         }
-        e.process (buf, p, t);
+        juce::MidiBuffer midi;
+        if (onMidi) onMidi (pos, len, midi);
+        e.process (buf, p, t, &midi);
         r.ok = r.ok && finite (buf);
         r.maxPeak = std::max (r.maxPeak, buf.getMagnitude (0, len));
         for (int c = 0; c < 2; ++c) r.out.copyFrom (c, pos, buf, c, 0, len);
@@ -305,6 +308,98 @@ static void testRise()
     }
 }
 
+/** A note at `on` seconds, let go at `off` seconds, as it lands in the block that starts at pos. */
+static void note (juce::MidiBuffer& m, int pos, int len, int nn, double on, double off, float vel = 0.8f)
+{
+    const int a = (int) (on * kSr), b = (int) (off * kSr);
+    if (a >= pos && a < pos + len) m.addEvent (juce::MidiMessage::noteOn (1, nn, vel), a - pos);
+    if (b >= pos && b < pos + len) m.addEvent (juce::MidiMessage::noteOff (1, nn), b - pos);
+}
+
+static void testKeys()
+{
+    std::printf ("KEYS\n");
+    EngineParams p; p.mix = 1.0f; p.keys = true; p.driftCt = 0.0f; p.bloom = 0.0f; p.releaseS = 0.5f;
+
+    {
+        Engine e; e.prepare (kSr, kBlock);
+        auto r = run (e, p, 3.0, 10.0);
+        const float level = rms (r.out, (int) kSr, (int) kSr);
+        CHECK (r.ok && level < 1.0e-4f, "KEYS with no notes held makes no cloud (rms %.5f)", level);
+    }
+    {
+        Engine e; e.prepare (kSr, kBlock);
+        int lastShownNote = -1;
+        bool sawUp12 = false, sawOther = false;
+        auto r = run (e, p, 6.0, 10.0, [&] (int pos, EngineParams&, Transport&)
+        {
+            if (pos > (int) (kSr * 3.0) && pos < (int) (kSr * 3.5))
+            {
+                if (e.shownNotes[0].load() >= 0) lastShownNote = e.shownNotes[0].load();
+                for (int i = 0; i < e.numShown.load(); ++i)
+                {
+                    const float st = e.shown[(size_t) i].semis.load();
+                    if (std::abs (st - 12.0f) < 0.01f) sawUp12 = true; else sawOther = true;
+                }
+            }
+        }, {}, [] (int pos, int len, juce::MidiBuffer& m) { note (m, pos, len, 72, 2.0, 4.0); });
+        const float held = rms (r.out, (int) (kSr * 2.5), (int) (kSr * 1.0));
+        const float after = rms (r.out, (int) (kSr * 5.0), (int) (kSr * 0.9));
+        CHECK (r.ok && held > 0.02f, "a held note plays the cloud (rms %.3f)", held);
+        CHECK (sawUp12 && ! sawOther, "C4 plays every grain an octave above C3");
+        CHECK (lastShownNote == 72, "the screen sees the held note (%d)", lastShownNote);
+        CHECK (after < held * 0.02f, "after letting go, the note fades out within RELEASE (rms %.5f)", after);
+        CHECK (e.shownNotes[0].load() == -1, "and the screen no longer shows it");
+    }
+    {
+        // RELEASE: a long release still rings a second after letting go, a short one does not
+        auto tail = [&] (float rel)
+        {
+            Engine e; e.prepare (kSr, kBlock);
+            auto q = p; q.releaseS = rel;
+            auto r = run (e, q, 4.0, 10.0, {}, {}, [] (int pos, int len, juce::MidiBuffer& m) { note (m, pos, len, 60, 1.0, 2.5); });
+            return rms (r.out, (int) (kSr * 3.0), (int) (kSr * 0.5)) / std::max (1.0e-6f, rms (r.out, (int) (kSr * 1.5), (int) kSr));
+        };
+        const float longT = tail (4.0f), shortT = tail (0.1f);
+        CHECK (longT > 0.25f && shortT < 0.01f, "RELEASE sets how long the fade lasts (4 s keeps %.2f, 0.1 s keeps %.4f)", longT, shortT);
+    }
+    {
+        // the sustain pedal holds notes you let go of until it comes up
+        Engine e; e.prepare (kSr, kBlock);
+        auto r = run (e, p, 5.0, 10.0, {}, {}, [] (int pos, int len, juce::MidiBuffer& m)
+        {
+            if (pos == 0) m.addEvent (juce::MidiMessage::controllerEvent (1, 64, 127), 0);
+            note (m, pos, len, 64, 1.0, 1.5);
+            const int up = (int) (3.5 * kSr);
+            if (up >= pos && up < pos + len) m.addEvent (juce::MidiMessage::controllerEvent (1, 64, 0), up - pos);
+        });
+        const float pedal = rms (r.out, (int) (kSr * 2.5), (int) (kSr * 0.8));
+        const float up = rms (r.out, (int) (kSr * 4.5), (int) (kSr * 0.4));
+        CHECK (pedal > 0.02f && up < pedal * 0.05f, "SUSTAIN holds a note after you let go, until the pedal comes up (%.3f, then %.5f)", pedal, up);
+    }
+    {
+        // more notes than voices, velocity 0 note-ons, and a sample source: never breaks
+        Engine e; e.prepare (kSr, kBlock);
+        auto q = p; q.density = 100.0f; q.sizeMs = 1000.0f; q.layers = { true, true, true, true };
+        auto r = run (e, q, 4.0, 10.0, {}, {}, [] (int pos, int len, juce::MidiBuffer& m)
+        {
+            for (int k = 0; k < 12; ++k) note (m, pos, len, 36 + k * 7, 0.2 + 0.1 * k, 3.0, k == 5 ? 0.0f : 1.0f);
+            if (pos == 0) m.addEvent (juce::MidiMessage::pitchWheel (1, 16383), 0);
+        });
+        CHECK (r.ok && r.maxPeak <= 1.0f, "12 notes on 8 voices with every layer: finite and in range (peak %.3f)", r.maxPeak);
+        int heldNow = 0;
+        for (auto& sn : e.shownNotes) heldNow += sn.load() >= 0 ? 1 : 0;
+        CHECK (heldNow == 0, "all notes let go by the end (%d left)", heldNow);
+    }
+    {
+        // turning KEYS off mid-note goes back to the free cloud
+        Engine e; e.prepare (kSr, kBlock);
+        auto r = run (e, p, 4.0, 10.0, [] (int pos, EngineParams& q, Transport&) { q.keys = pos < (int) (kSr * 2.0); }, {},
+                      [] (int pos, int len, juce::MidiBuffer& m) { note (m, pos, len, 60, 0.5, 3.9); });
+        CHECK (r.ok && rms (r.out, (int) (kSr * 3.0), (int) kSr) > 0.02f, "with KEYS turned off the cloud plays on by itself");
+    }
+}
+
 int main()
 {
     testWindows();
@@ -316,6 +411,7 @@ int main()
     testExtremes();
     testScan();
     testRise();
+    testKeys();
     std::printf ("\n%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

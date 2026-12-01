@@ -24,6 +24,8 @@ struct EngineParams
     float inDb = 0, outDb = 0;
     int riseBarsIndex = 2;
     bool go = false;
+    bool keys = false;            // KEYS: MIDI notes play the cloud, each at its own pitch
+    float releaseS = 1.5f;        // how long a note fades after you let go
 };
 
 struct Transport
@@ -45,7 +47,9 @@ struct SampleData
 class Engine
 {
 public:
-    static constexpr int kMaxGrains = 96;
+    static constexpr int kMaxGrains = 160;
+    static constexpr int kMaxVoices = 8;      // notes held at once in KEYS mode
+    static constexpr int kRootNote = 60;      // C3 in Ableton (middle C) plays the cloud at its own pitch
     static constexpr double kLiveSeconds = 8.0;
     static constexpr int kOverviewBins = 480;
     static constexpr int kShownGrains = 64;
@@ -53,8 +57,8 @@ public:
     Engine();
     void prepare (double sampleRate, int maxBlock);
     void reset();
-    /** Processes audio in place: the buffer holds the input and gets the output. */
-    void process (juce::AudioBuffer<float>& buffer, const EngineParams& p, const Transport& t);
+    /** Processes audio in place: the buffer holds the input and gets the output. MIDI is read in KEYS mode. */
+    void process (juce::AudioBuffer<float>& buffer, const EngineParams& p, const Transport& t, const juce::MidiBuffer* midi = nullptr);
 
     /** SAMPLE mode's sound. The engine only reads it; the caller keeps the old one alive until it is safe to free. */
     void setSample (std::shared_ptr<const SampleData> s) { const juce::SpinLock::ScopedLockType l (sampleLock); sample = std::move (s); }
@@ -74,6 +78,8 @@ public:
     std::atomic<float> bpm { 120.0f };
     std::atomic<bool> hostSync { false };
     std::atomic<bool> shownSourceSample { false };   // the overview shows the loaded sample, not the live buffer
+    std::array<std::atomic<int>, kMaxVoices> shownNotes;   // notes held in KEYS mode, -1 for none
+    std::atomic<int> notesSeen { 0 };       // note-ons received since the plugin opened
     std::atomic<int> riseState { 0 };       // 0 idle, 1 waiting for the bar, 2 rising
     std::atomic<float> riseProgress { 0 };  // 0..1 while rising
     /** Output samples for the spectrum, mono. */
@@ -93,10 +99,24 @@ private:
         int age = 0, length = 1;
         float gainL = 1, gainR = 1, semis = 0;
         int shape = 1;
+        int voice = -1;                  // the KEYS note it belongs to, or -1
         float shownPos = 0;
     };
 
-    void startGrain (const EngineParams& p, float riseK, const SampleData* smp);
+    struct Voice
+    {
+        bool active = false, held = false, sustained = false;
+        int note = 60;
+        float vel = 1.0f, env = 0.0f;
+        double untilNext = 0;
+        juce::uint32 order = 0;          // when it started, for taking over the oldest note
+    };
+
+    void startGrain (const EngineParams& p, float riseK, const SampleData* smp, float noteSemis = 0.0f, int voice = -1);
+    void handleMidi (const juce::MidiMessage& m);
+    void noteOn (int note, float vel);
+    void noteOff (int note);
+    void releaseAll (bool sustainOnly);
     float readLive (int ch, double idx) const;
     float readSample (const SampleData& s, int ch, double idx) const;
     void updateRise (const EngineParams& p, const Transport& t, int numSamples);
@@ -108,6 +128,10 @@ private:
     int binSize = 1;
     std::array<Grain, kMaxGrains> grains;
     double untilNext = 0;
+    std::array<Voice, kMaxVoices> voices;
+    juce::uint32 voiceCounter = 0;
+    bool sustainPedal = false, lastKeys = false;
+    float bendSemis = 0.0f;
     juce::Random rng { 0x1a2b3c };
     std::shared_ptr<const SampleData> sample;
     mutable juce::SpinLock sampleLock;

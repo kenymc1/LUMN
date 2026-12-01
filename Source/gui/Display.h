@@ -45,7 +45,7 @@ private:
     std::vector<Dot> dots;
     float centre = 0.7f, spread = 0.0f, filled = 0.0f;
     bool frozen = false, sample = false;
-    juce::String sampleName;
+    juce::String sampleName, keysText;
 
     static constexpr int fftOrder = 11, fftSize = 1 << fftOrder;
     juce::dsp::FFT fft { fftOrder };

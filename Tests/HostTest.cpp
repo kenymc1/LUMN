@@ -155,7 +155,8 @@ int main (int argc, char** argv)
         {
             CHECK (params.size() >= 20 && params.size() < 60, "%d LUMN parameters exposed to the host", params.size());
             CHECK (inst->getName() == "LUMN", "name is LUMN");
-            CHECK (! inst->acceptsMidi(), "needs no MIDI");
+            CHECK (inst->acceptsMidi() && ! inst->isMidiEffect(), "takes MIDI for KEYS and stays an audio effect");
+            CHECK (find (*inst, "Keys") != nullptr && find (*inst, "Release") != nullptr, "KEYS and RELEASE can be automated");
             CHECK (inst->getTotalNumInputChannels() == 2 && inst->getTotalNumOutputChannels() == 2, "stereo in, stereo out (%d in, %d out)",
                    inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels());
             CHECK (find (*inst, "Rise Go") != nullptr && find (*inst, "Freeze") != nullptr, "FREEZE and GO can be automated");
@@ -295,6 +296,36 @@ int main (int argc, char** argv)
                 bool ok = true;
                 const float pk = play (*inst, sr, 512, 3.0, false, &ok, 1.0);
                 CHECK (ok && pk > 0.05f && pk <= 1.0f, "a saved sample reloads and plays in SAMPLE mode (peak %.3f)", pk);
+                applyState (*inst, {}, [] (juce::XmlElement& x) { x.removeAttribute ("samplePath"); });
+            }
+
+            // KEYS: notes from a MIDI track play the sample at their pitch, silence otherwise
+            {
+                applyState (*inst, { { "source", 1.0f }, { "mix", 100.0f }, { "keys", 1.0f }, { "release", 0.3f }, { "bloom", 0.0f } },
+                            [&wav] (juce::XmlElement& x) { x.setAttribute ("samplePath", wav.getFullPathName()); });
+                auto playNotes = [&] (double seconds, std::function<void (int k, juce::MidiBuffer&)> notes, bool& ok)
+                {
+                    juce::AudioBuffer<float> buf (2, 512);
+                    float pk = 0.0f;
+                    for (int k = 0; k < (int) (sr * seconds) / 512; ++k)
+                    {
+                        juce::MidiBuffer m;
+                        if (notes) notes (k, m);
+                        buf.clear();
+                        inst->processBlock (buf, m);
+                        ok = ok && finite (buf);
+                        if (k > (int) (sr * seconds) / 512 / 2) pk = std::max (pk, buf.getMagnitude (0, 512));
+                    }
+                    return pk;
+                };
+                bool ok = true;
+                const float none = playNotes (2.0, {}, ok);
+                CHECK (ok && none < 1.0e-4f, "KEYS with a sample loaded waits for a note (peak %.5f)", none);
+                const float held = playNotes (2.0, [] (int k, juce::MidiBuffer& m) { if (k == 0) m.addEvent (juce::MidiMessage::noteOn (1, 67, 0.9f), 100); }, ok);
+                CHECK (ok && held > 0.05f && held <= 1.0f, "a MIDI note plays the cloud (peak %.3f)", held);
+                const float gone = playNotes (2.0, [] (int k, juce::MidiBuffer& m) { if (k == 0) m.addEvent (juce::MidiMessage::noteOff (1, 67), 0); }, ok);
+                CHECK (ok && gone < 1.0e-3f, "letting go fades it out (peak %.5f)", gone);
+
                 applyState (*inst, {}, [] (juce::XmlElement& x) { x.removeAttribute ("samplePath"); });
             }
 

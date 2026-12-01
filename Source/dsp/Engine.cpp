@@ -22,6 +22,7 @@ inline float reflect01 (float x)
 Engine::Engine()
 {
     for (auto& g : grains) g.active = false;
+    for (auto& n : shownNotes) n = -1;
 }
 
 void Engine::prepare (double sampleRate, int maxBlock)
@@ -47,6 +48,10 @@ void Engine::reset()
     liveOverview.fill (0.0f);
     for (auto& g : grains) g.active = false;
     untilNext = 0;
+    for (auto& v : voices) v = Voice();
+    for (auto& sn : shownNotes) sn = -1;
+    sustainPedal = false;
+    bendSemis = 0.0f;
     reverb.reset();
     toneLpL = toneLpR = 0;
     lastGo = false;
@@ -191,7 +196,61 @@ void Engine::updateRise (const EngineParams& p, const Transport& t, int n)
     else riseK = std::max (0.0f, riseK - (float) n / (float) (0.06 * sr));   // after the drop it falls back quickly
 }
 
-void Engine::startGrain (const EngineParams& p, float rk, const SampleData* smp)
+void Engine::noteOn (int note, float vel)
+{
+    ++notesSeen;
+    Voice* v = nullptr;
+    for (auto& c : voices) if (c.active && c.note == note) { v = &c; break; }     // the same key again
+    if (v == nullptr) for (auto& c : voices) if (! c.active) { v = &c; break; }
+    if (v == nullptr)
+    {
+        // all eight in use: take over a released note first, else the oldest
+        for (auto& c : voices) if (! c.held && (v == nullptr || c.env < v->env)) v = &c;
+        if (v == nullptr) for (auto& c : voices) if (v == nullptr || c.order < v->order) v = &c;
+        const int idx = (int) (v - voices.data());
+        for (auto& g : grains) if (g.active && g.voice == idx) g.active = false;
+        v->env = 0.0f;
+    }
+    if (! v->active) { v->env = 0.0f; v->untilNext = 0.0; }
+    v->active = true;
+    v->held = true;
+    v->sustained = false;
+    v->note = note;
+    v->vel = juce::jlimit (0.0f, 1.0f, vel);
+    v->order = ++voiceCounter;
+}
+
+void Engine::noteOff (int note)
+{
+    for (auto& v : voices)
+        if (v.active && v.held && v.note == note)
+        {
+            v.held = false;
+            v.sustained = sustainPedal;
+        }
+}
+
+void Engine::releaseAll (bool sustainOnly)
+{
+    for (auto& v : voices)
+    {
+        if (! v.active) continue;
+        if (sustainOnly) v.sustained = false;
+        else v.held = v.sustained = false;
+    }
+}
+
+void Engine::handleMidi (const juce::MidiMessage& m)
+{
+    if (m.isNoteOn()) noteOn (m.getNoteNumber(), m.getFloatVelocity());
+    else if (m.isNoteOff()) noteOff (m.getNoteNumber());
+    else if (m.isSustainPedalOn()) sustainPedal = true;
+    else if (m.isSustainPedalOff()) { sustainPedal = false; releaseAll (true); }
+    else if (m.isAllNotesOff() || m.isAllSoundOff()) { sustainPedal = false; releaseAll (false); }
+    else if (m.isPitchWheel()) bendSemis = 2.0f * (float) (m.getPitchWheelValue() - 8192) / 8192.0f;
+}
+
+void Engine::startGrain (const EngineParams& p, float rk, const SampleData* smp, float noteSemis, int voice)
 {
     const bool useSample = p.source == 1;
     if (useSample && smp == nullptr) return;
@@ -205,6 +264,7 @@ void Engine::startGrain (const EngineParams& p, float rk, const SampleData* smp)
     semis += choices[rng.nextInt (nc)];
     semis += p.driftCt * 0.01f * (rng.nextFloat() * 2.0f - 1.0f);
     semis += 12.0f * rk * rk;
+    semis += noteSemis;
     const double rateK = useSample ? smp->sampleRate / sr : 1.0;
     const double step = std::pow (2.0, (double) semis / 12.0) * rateK;
 
@@ -232,6 +292,7 @@ void Engine::startGrain (const EngineParams& p, float rk, const SampleData* smp)
     g->age = 0;
     g->shape = p.shape;
     g->semis = semis;
+    g->voice = voice;
     const double base = useSample ? start : (double) writePos - L + start;   // live: a place in the ring
     g->pos = g->rev ? base + span : base;
     g->step = g->rev ? -step : step;
@@ -247,7 +308,7 @@ void Engine::startGrain (const EngineParams& p, float rk, const SampleData* smp)
                             : (float) (1.0 - (L - mid) / (double) liveCap);
 }
 
-void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, const Transport& t)
+void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, const Transport& t, const juce::MidiBuffer* midi)
 {
     const int n = buffer.getNumSamples();
     const int nch = buffer.getNumChannels();
@@ -328,18 +389,61 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
     const float dens = p.density * (1.0f + 2.0f * rk);
     auto* wl = wet.getWritePointer (0);
     auto* wr = wet.getWritePointer (1);
+    // KEYS: turning it on or off lets every note go quietly
+    if (p.keys != lastKeys)
+    {
+        if (! p.keys) for (auto& v : voices) v = Voice();
+        for (auto& g : grains) if (g.voice >= 0) g.active = false;
+        sustainPedal = false;
+        lastKeys = p.keys;
+    }
+    const float attackCoef = 1.0f - std::exp (-1.0f / (0.008f * (float) sr));
+    const float releaseCoef = std::exp (std::log (0.001f) / (std::max (0.02f, p.releaseS) * (float) sr));   // -60 dB after RELEASE
+    static const juce::MidiBuffer noMidi;
+    const auto& mb = midi != nullptr ? *midi : noMidi;
+    auto midiIt = mb.cbegin();
+    const auto midiEnd = mb.cend();
+    if (! p.keys)
+        for (const auto ev : mb) if (ev.getMessage().isNoteOn()) ++notesSeen;   // so the screen can say notes are arriving
     for (int i = 0; i < n; ++i)
     {
-        untilNext -= 1.0;
-        if (untilNext <= 0.0)
+        if (p.keys)
         {
-            startGrain (p, rk, smp.get());
-            untilNext += sr / std::max (0.5f, dens) * (0.7 + 0.6 * rng.nextDouble());
+            for (; midiIt != midiEnd && (*midiIt).samplePosition <= i; ++midiIt)
+                handleMidi ((*midiIt).getMessage());
+            for (int vi = 0; vi < kMaxVoices; ++vi)
+            {
+                auto& v = voices[(size_t) vi];
+                if (! v.active) continue;
+                if (v.held || v.sustained) v.env += attackCoef * (1.0f - v.env);
+                else if ((v.env *= releaseCoef) < 0.001f) { v.active = false; continue; }
+                v.untilNext -= 1.0;
+                if (v.untilNext <= 0.0)
+                {
+                    startGrain (p, rk, smp.get(), (float) (v.note - kRootNote) + bendSemis, vi);
+                    v.untilNext += sr / std::max (0.5f, dens) * (0.7 + 0.6 * rng.nextDouble());
+                }
+            }
+        }
+        else
+        {
+            untilNext -= 1.0;
+            if (untilNext <= 0.0)
+            {
+                startGrain (p, rk, smp.get());
+                untilNext += sr / std::max (0.5f, dens) * (0.7 + 0.6 * rng.nextDouble());
+            }
         }
         for (auto& g : grains)
         {
             if (! g.active) continue;
-            const float w = window (g.shape, (float) g.age / (float) g.length);
+            float w = window (g.shape, (float) g.age / (float) g.length);
+            if (g.voice >= 0)
+            {
+                const auto& v = voices[(size_t) g.voice];
+                if (! v.active) { g.active = false; continue; }
+                w *= v.env * (0.35f + 0.65f * v.vel);
+            }
             float l, r;
             if (g.fromSample)
             {
@@ -355,6 +459,7 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
     }
     {
         int k = 0;
+        if (p.keys) for (; midiIt != midiEnd; ++midiIt) handleMidi ((*midiIt).getMessage());   // anything past the block's end
         for (auto& g : grains)
         {
             if (! g.active || k >= kShownGrains) continue;
@@ -366,6 +471,11 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
             s.rev = g.rev;
         }
         numShown = k;
+        int h = 0;
+        if (p.keys)
+            for (auto& v : voices)
+                if (v.active && (v.held || v.sustained)) shownNotes[(size_t) h++] = v.note;
+        for (; h < kMaxVoices; ++h) shownNotes[(size_t) h] = -1;
     }
 
     // ---- tone, bloom and width on the cloud

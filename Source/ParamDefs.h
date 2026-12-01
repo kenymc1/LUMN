@@ -80,7 +80,7 @@ inline const std::vector<ParamDef>& paramDefs()
         B ("layer_up12", "Layer +12", false, "LAYER +12: some grains play an octave up.");
         B ("layer_up19", "Layer +19", false, "LAYER +19: some grains play an octave and a fifth up, for sparkle.");
         C ("snap", "Snap", snapScales(), 0,
-           "SNAP: keeps PITCH on the notes of a scale, counted from the sound's own note, so turning it stays musical.");
+           "SNAP: keeps PITCH on the notes of a scale, counted from the sound's own note, so turning it stays musical. Notes you play in KEYS mode stay as you play them.");
 
         // ---- master
         F ("mix", "Mix", 0, 100, 70, "%", "MIX: the cloud against your dry sound.");
@@ -95,6 +95,11 @@ inline const std::vector<ParamDef>& paramDefs()
            "RISE OVER: how many bars the rise takes before the drop.");
         B ("rise_go", "Rise Go", false,
            "GO: starts a rise on the next bar. Pitch, density and brightness climb until the drop. Press again to stop it. You can draw it in Ableton too.");
+
+        // ---- keys (added in 0.2.0, kept last so older sessions load as they were)
+        B ("keys", "Keys", false,
+           "KEYS: your MIDI keys play the cloud. Each note plays it at that note's pitch, and C3 plays it as it is. With KEYS off the cloud plays all the time.");
+        F ("release", "Release", 0.02f, 10, 1.5f, "s", "RELEASE: in KEYS mode, how long a note keeps fading after you let go.", 1.5f);
         return d;
     }();
     return defs;
@@ -115,16 +120,16 @@ inline const std::vector<std::pair<std::string, float>>& moodValues (int m)
     static const std::vector<std::pair<std::string, float>> v[kNumMoods] = {
         { { "grain_size", 420 }, { "density", 30 }, { "spray", 600 }, { "shape", 0 }, { "scan", 0 }, { "reverse", 15 }, { "drift", 10 },
           { "layer_dn12", 1 }, { "layer_up7", 0 }, { "layer_up12", 0 }, { "layer_up19", 0 }, { "bloom", 55 }, { "tone", -10 },
-          { "width", 130 }, { "mix", 80 } },
+          { "width", 130 }, { "mix", 80 }, { "release", 3 } },
         { { "grain_size", 120 }, { "density", 40 }, { "spray", 250 }, { "shape", 1 }, { "scan", 1 }, { "reverse", 0 }, { "drift", 6 },
           { "layer_dn12", 0 }, { "layer_up7", 0 }, { "layer_up12", 1 }, { "layer_up19", 0 }, { "bloom", 45 }, { "tone", 20 },
-          { "width", 140 }, { "mix", 75 } },
+          { "width", 140 }, { "mix", 75 }, { "release", 0.8f } },
         { { "grain_size", 260 }, { "density", 20 }, { "spray", 1500 }, { "shape", 0 }, { "scan", 3 }, { "reverse", 35 }, { "drift", 25 },
           { "layer_dn12", 0 }, { "layer_up7", 1 }, { "layer_up12", 0 }, { "layer_up19", 0 }, { "bloom", 65 }, { "tone", -20 },
-          { "width", 180 }, { "mix", 85 } },
+          { "width", 180 }, { "mix", 85 }, { "release", 4 } },
         { { "grain_size", 220 }, { "density", 28 }, { "spray", 500 }, { "shape", 1 }, { "scan", 0 }, { "reverse", 10 }, { "drift", 6 },
           { "layer_dn12", 0 }, { "layer_up7", 0 }, { "layer_up12", 1 }, { "layer_up19", 1 }, { "bloom", 75 }, { "tone", 35 },
-          { "width", 150 }, { "mix", 75 } },
+          { "width", 150 }, { "mix", 75 }, { "release", 3 } },
     };
     return v[std::clamp (m, 0, kNumMoods - 1)];
 }

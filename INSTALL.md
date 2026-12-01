@@ -6,9 +6,9 @@ This copy of LUMN isn't signed by Apple or Microsoft yet, so your computer will 
 
 ## Mac (macOS 11 or later, Apple Silicon or Intel)
 
-1. Double-click **LUMN-0.1.0-mac.pkg**. If you got a .zip, double-click it first to get the .pkg.
+1. Double-click **LUMN-0.2.0-mac.pkg**. If you got a .zip, double-click it first to get the .pkg.
 2. macOS says it can't check the file for malware. That's because it isn't signed yet. Click **Done** (or **OK**).
-3. Open **System Settings > Privacy & Security**. Scroll down to the message about LUMN-0.1.0-mac.pkg and click **Open Anyway**. Enter your Mac password, then click **Open Anyway** again.
+3. Open **System Settings > Privacy & Security**. Scroll down to the message about LUMN-0.2.0-mac.pkg and click **Open Anyway**. Enter your Mac password, then click **Open Anyway** again.
    - On macOS 14 (Sonoma) or older, you can instead right-click the .pkg, choose **Open**, then click **Open**.
 4. Follow the installer. It installs:
    - **VST3:** for Ableton Live and most music apps
@@ -19,7 +19,7 @@ The first time you open the LUMN app, macOS asks to use the microphone. Say **OK
 
 ## Windows (10 or 11, 64-bit)
 
-1. Double-click **LUMN-0.1.0-windows.exe**. If you got a .zip, right-click it, choose **Extract All**, then open the .exe inside.
+1. Double-click **LUMN-0.2.0-windows.exe**. If you got a .zip, right-click it, choose **Extract All**, then open the .exe inside.
    - Your web browser may warn about the download first. Choose **Keep** (in Edge, click **...** then **Keep**, then **Show more > Keep anyway**).
 2. Windows shows **"Windows protected your PC"**. Click **More info**, then **Run anyway**.
 3. Click **Yes** when Windows asks for permission, then follow the installer. The plugin goes to `C:\Program Files\Common Files\VST3`, the folder every music app checks.
@@ -40,6 +40,23 @@ In Logic or GarageBand, LUMN is under **Audio FX > Audio Units > McEastlandAudio
 4. For a riser, pick 4 bars under **RISE OVER** and press **GO** four bars before your drop.
 
 To grain a sound file instead, switch **SOURCE** to **SAMPLE** and drop the file onto the GRAIN CLOUD. LUMN remembers the file with your set.
+
+## Play LUMN from your keys
+
+Turn on **KEYS** (in the PITCH panel, under PLAY FROM) and your MIDI keyboard plays the cloud. Each note plays it at that note's pitch: C3 plays the sound as it is, C4 an octave up. Hold a chord for a pad, and turn **RELEASE** for how long each note fades after you let go. The sustain pedal and pitch bend work too.
+
+KEYS works best with **SAMPLE**: drop a sound onto the GRAIN CLOUD and play it like an instrument. With LIVE IN, your keys play whatever LUMN has heard in the last 8 seconds.
+
+In Ableton Live, LUMN sits on an audio track, so the notes come from a MIDI track:
+
+1. Put LUMN on an audio track (an empty one is fine for SAMPLE).
+2. Make a MIDI track and set its **MIDI From** to your keyboard.
+3. Set its **MIDI To** to the track LUMN is on, then pick **LUMN** in the box under it.
+4. Set the MIDI track's **Monitor** to **In**, and turn on **KEYS** in LUMN.
+
+To play it from a clip instead, draw the notes in a clip on that MIDI track. The info bar at the bottom of LUMN says when no notes are arriving yet.
+
+In Logic, put LUMN in a track's Audio FX, then choose a software instrument track from the **Side Chain** menu at the top of LUMN's window; that track's notes play LUMN. In the LUMN app, pick your keyboard under **Options > Audio/MIDI Settings**.
 
 ## Updating
 

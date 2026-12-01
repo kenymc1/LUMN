@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(LUMN VERSION 0.1.0 LANGUAGES C CXX)
+project(LUMN VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -41,14 +41,14 @@ if(LUMN_BUILD_PLUGIN)
         PLUGIN_CODE Lum1
         FORMATS ${LUMN_FORMATS}
         IS_SYNTH FALSE
-        NEEDS_MIDI_INPUT FALSE
+        NEEDS_MIDI_INPUT TRUE
         NEEDS_MIDI_OUTPUT FALSE
         IS_MIDI_EFFECT FALSE
         EDITOR_WANTS_KEYBOARD_FOCUS FALSE
         MICROPHONE_PERMISSION_ENABLED TRUE
         MICROPHONE_PERMISSION_TEXT "LUMN listens to your audio input so it can turn it into a grain cloud."
         VST3_CATEGORIES Fx
-        AU_MAIN_TYPE kAudioUnitType_Effect
+        AU_MAIN_TYPE kAudioUnitType_MusicEffect
         ICON_BIG Resources/icon/LUMN-icon-1024.png
         ICON_SMALL Resources/icon/LUMN-icon-256.png
         COPY_PLUGIN_AFTER_BUILD FALSE)

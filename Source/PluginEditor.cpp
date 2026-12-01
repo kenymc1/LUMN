@@ -12,7 +12,8 @@ LumnAudioProcessorEditor::LumnAudioProcessorEditor (LumnAudioProcessor& p)
       spray (p.apvts, "spray", "SPRAY"), position (p.apvts, "position", "POSITION"),
       shape (p.apvts, "shape"), scan (p.apvts, "scan"),
       pitch (p.apvts, "pitch", "PITCH"), drift (p.apvts, "drift", "DRIFT"), reverse (p.apvts, "reverse", "REVERSE"),
-      snap (p.apvts, "snap"),
+      release (p.apvts, "release", "RELEASE"),
+      snap (p.apvts, "snap"), keys (p.apvts, "keys", "KEYS"),
       freeze (p),
       mix (p.apvts, "mix", "MIX"), tone (p.apvts, "tone", "TONE"), bloom (p.apvts, "bloom", "BLOOM"), width (p.apvts, "width", "WIDTH"),
       moods (p)
@@ -29,7 +30,7 @@ LumnAudioProcessorEditor::LumnAudioProcessorEditor (LumnAudioProcessor& p)
     }
     for (juce::Component* c : std::initializer_list<juce::Component*> { &source, &input, &output, &presetBar, &display,
                                                                          &size, &density, &spray, &position, &shape, &scan,
-                                                                         &pitch, &drift, &reverse, &snap, &freeze,
+                                                                         &pitch, &drift, &reverse, &release, &snap, &keys, &freeze,
                                                                          &mix, &tone, &bloom, &width, &moods })
         board.addAndMakeVisible (c);
 
@@ -41,7 +42,7 @@ LumnAudioProcessorEditor::LumnAudioProcessorEditor (LumnAudioProcessor& p)
     {
         k->titleSize = 7.5f; k->valueSize = 8.5f; k->titleH = 12; k->valueH = 13;
     }
-    for (auto* k : { &size, &density, &spray, &position, &pitch, &drift, &reverse, &tone, &bloom, &width })
+    for (auto* k : { &size, &density, &spray, &position, &pitch, &drift, &reverse, &release, &tone, &bloom, &width })
     {
         k->titleSize = 8.0f; k->valueSize = 10.0f; k->titleH = 15; k->valueH = 17; k->brightValue = true;
     }
@@ -53,6 +54,8 @@ LumnAudioProcessorEditor::LumnAudioProcessorEditor (LumnAudioProcessor& p)
     };
     density.format = [] (float v) { return juce::String (v, v < 10.0f ? 1 : 0) + " / s"; };
     drift.format = [] (float v) { return juce::String (juce::roundToInt (v)) + " ct"; };
+    release.format = [] (float v) { return v < 1.0f ? juce::String (juce::roundToInt (v * 1000.0f)) + " ms" : juce::String (v, v < 10.0f ? 1 : 0) + " s"; };
+    keys.getProperties().set ("fontSize", 10.0f);
     snap.format = [] (int i)
     {
         static const char* t[] = { "Off: any pitch", "Major steps", "Minor steps", "Pentatonic steps", "Octaves only" };
@@ -74,10 +77,11 @@ LumnAudioProcessorEditor::LumnAudioProcessorEditor (LumnAudioProcessor& p)
     scan.setBounds (30, 481, 286, 19);
     {
         int x = 354;
-        for (auto* k : { &pitch, &drift, &reverse }) { k->setBounds (x, 334, 74, 88); x += 74; }
+        for (auto* k : { &pitch, &drift, &reverse, &release }) { k->setBounds (x, 334, 56, 88); x += 56; }
     }
     for (int i = 0; i < kNumLayers; ++i) layers[(size_t) i]->setBounds (354 + i * 56, 441, 52, 20);
-    snap.setBounds (354, 481, 222, 19);
+    snap.setBounds (354, 481, 140, 19);
+    keys.setBounds (500, 481, 76, 19);
     freeze.setBounds (600, 296, 152, 210);
     mix.setBounds (828, 306, 90, 110);
     {
@@ -133,7 +137,13 @@ void LumnAudioProcessorEditor::timerCallback()
     const juce::String t1 = juce::String (e.bpm.load(), 1);
     const bool sync = e.hostSync.load();
     const bool smp = proc.getPlain ("source") > 0.5f;
+    const bool kys = proc.getPlain ("keys") > 0.5f;
+    if (kys != inKeys) { inKeys = kys; release.setAlpha (kys ? 1.0f : 0.45f); }
     auto i = hoverText();
+    if (i.isEmpty() && kys)
+        i = e.notesSeen.load() == 0
+              ? juce::String ("KEYS: no notes yet. In Ableton, set a MIDI track's MIDI To to this track and LUMN, and its Monitor to In. In the app, pick your keyboard in the audio settings.")
+              : juce::String ("KEYS: each note plays the cloud at its pitch, C3 as it is. RELEASE sets how long a note fades after you let go.");
     if (i.isEmpty())
         i = smp ? "SAMPLE: drop a sound file onto the cloud, then turn SIZE, SPRAY and POSITION. Hover over anything to learn what it does."
                 : "Put LUMN on any track and play: it grains the last 8 seconds. HOLD keeps a moment ringing. Hover over anything to learn what it does.";
@@ -208,9 +218,10 @@ void LumnAudioProcessorEditor::paintBoard (juce::Graphics& g)
     text (g, 30.0f, 469.0f, "SCAN", col::muted, 7.5f, W::bold, -1, 2.2f);
 
     drawPanel (g, { 340.0f, 296.0f, 250.0f, 210.0f });
-    panelTitle (g, 354.0f, 310.0f, "PITCH", "tune the cloud and stack it in a chord");
+    panelTitle (g, 354.0f, 310.0f, "PITCH", "tune it, stack it, or play it from your keys");
     text (g, 354.0f, 429.0f, "LAYERS", col::muted, 7.5f, W::bold, -1, 2.2f);
     text (g, 354.0f, 469.0f, "SNAP", col::muted, 7.5f, W::bold, -1, 2.2f);
+    text (g, 500.0f, 469.0f, "PLAY FROM", col::muted, 7.5f, W::bold, -1, 2.2f);
 
     drawPanel (g, { 600.0f, 296.0f, 152.0f, 210.0f });
     panelTitle (g, 614.0f, 310.0f, "FREEZE");

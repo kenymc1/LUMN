@@ -57,6 +57,14 @@ void Display::update()
     loadBtn.setVisible (sample);
     frozen = proc.getPlain ("freeze") > 0.5f;
     sampleName = proc.getSampleName();
+    keysText = {};
+    if (proc.getPlain ("keys") > 0.5f)
+    {
+        juce::StringArray held;
+        for (auto& sn : e.shownNotes)
+            if (const int nn = sn.load(); nn >= 0) held.addIfNotAlreadyThere (juce::MidiMessage::getMidiNoteName (nn, true, true, 3));
+        keysText = held.isEmpty() ? juce::String ("KEYS  PLAY A NOTE") : "KEYS  " + held.joinIntoString (" ");
+    }
     filled = e.filledSeconds.load();
     centre = e.shownCentre.load();
     spread = e.shownSpread.load();
@@ -212,6 +220,7 @@ void Display::paintCloud (juce::Graphics& g, juce::Rectangle<float> a)
     const juce::Rectangle<float> badge (a.getX(), a.getBottom() - 4.0f, 0.0f, 18.0f);
     juce::String b;
     if (frozen) b = "FROZEN  " + juce::String (sample ? overviewSeconds : std::min (filled, 8.0f), 1) + " s";
+    else if (keysText.isNotEmpty()) b = keysText;
     else if (sample) b = sampleName.isNotEmpty() ? "SAMPLE  " + juce::String (overviewSeconds, 1) + " s" : juce::String();
     else b = "LISTENING";
     if (b.isNotEmpty())
@@ -219,9 +228,10 @@ void Display::paintCloud (juce::Graphics& g, juce::Rectangle<float> a)
         const auto f = LnF::inter (W::bold, 7.5f, 1.6f);
         const float w = juce::GlyphArrangement::getStringWidth (f, b) + 22.0f;
         auto br = badge.withWidth (w);
-        g.setColour (frozen ? col::soft : col::bg);
+        const bool lit = frozen || keysText.isNotEmpty();
+        g.setColour (lit ? col::soft : col::bg);
         g.fillRoundedRectangle (br, 9.0f);
-        text (g, br.getCentreX(), br.getY() + 4.5f, b, frozen ? col::lo : col::muted, 7.5f, W::bold, 0, 1.6f);
+        text (g, br.getCentreX(), br.getY() + 4.5f, b, lit ? col::lo : col::muted, 7.5f, W::bold, 0, 1.6f);
     }
     text (g, a.getRight(), a.getBottom() + 1.0f, "hollow = backwards grain", col::muted, 7.5f, W::regular, 1);
 }

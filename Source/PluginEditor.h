@@ -45,16 +45,17 @@ private:
     lumn::ui::Knob size, density, spray, position;
     lumn::ui::ChoiceChips shape, scan;
     // PITCH
-    lumn::ui::Knob pitch, drift, reverse;
+    lumn::ui::Knob pitch, drift, reverse, release;
     std::array<std::unique_ptr<lumn::ui::ParamToggle>, lumn::kNumLayers> layers;
     lumn::ui::ChoiceBox snap;
+    lumn::ui::ParamToggle keys;
     // FREEZE and MASTER
     lumn::ui::FreezePad freeze;
     lumn::ui::Knob mix, tone, bloom, width;
     lumn::ui::MoodRow moods;
 
     juce::String info, tempoText;
-    bool tempoSync = false, inSample = false;
+    bool tempoSync = false, inSample = false, inKeys = true;   // inKeys starts true so the first tick dims RELEASE
     float inLevel = 0.0f, outLevel = 0.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LumnAudioProcessorEditor)
