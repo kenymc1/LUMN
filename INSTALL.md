@@ -1,0 +1,58 @@
+# Installing LUMN
+
+LUMN is a granular texture engine by McEastlandAudio. It chops any sound into grains and turns them into pads, risers and atmospheres. It's an audio effect. It works in Ableton Live and most other music apps (VST3), in Logic and GarageBand on Mac (Audio Unit), and as its own app.
+
+This copy of LUMN isn't signed by Apple or Microsoft yet, so your computer will warn you once before it installs. The steps below get you past that.
+
+## Mac (macOS 11 or later, Apple Silicon or Intel)
+
+1. Double-click **LUMN-0.1.0-mac.pkg**. If you got a .zip, double-click it first to get the .pkg.
+2. macOS says it can't check the file for malware. That's because it isn't signed yet. Click **Done** (or **OK**).
+3. Open **System Settings > Privacy & Security**. Scroll down to the message about LUMN-0.1.0-mac.pkg and click **Open Anyway**. Enter your Mac password, then click **Open Anyway** again.
+   - On macOS 14 (Sonoma) or older, you can instead right-click the .pkg, choose **Open**, then click **Open**.
+4. Follow the installer. It installs:
+   - **VST3:** for Ableton Live and most music apps
+   - **Audio Unit:** for Logic and GarageBand
+   - **LUMN app:** runs on its own, in Applications
+
+The first time you open the LUMN app, macOS asks to use the microphone. Say **OK**, because the app grains whatever comes in through your audio input.
+
+## Windows (10 or 11, 64-bit)
+
+1. Double-click **LUMN-0.1.0-windows.exe**. If you got a .zip, right-click it, choose **Extract All**, then open the .exe inside.
+   - Your web browser may warn about the download first. Choose **Keep** (in Edge, click **...** then **Keep**, then **Show more > Keep anyway**).
+2. Windows shows **"Windows protected your PC"**. Click **More info**, then **Run anyway**.
+3. Click **Yes** when Windows asks for permission, then follow the installer. The plugin goes to `C:\Program Files\Common Files\VST3`, the folder every music app checks.
+
+## Turn it on in Ableton Live
+
+1. Open Live's settings: **Live > Settings** on Mac, or **Options > Preferences** on Windows. Then go to **Plug-Ins**.
+2. Turn on **Use VST3 Plug-in System Folders**, then click **Rescan**.
+3. LUMN is in the Browser under **Plug-Ins > VST3 > McEastlandAudio**. It's an effect, so drag it onto an audio track, a return track, or after a synth on a MIDI track.
+
+In Logic or GarageBand, LUMN is under **Audio FX > Audio Units > McEastlandAudio**.
+
+## Your first pad in Ableton
+
+1. Put LUMN on a track with some chords, a vocal or a loop, and press play. It grains the last 8 seconds of what it hears.
+2. Tap **PAD** in the MOOD row, then press **HOLD** to freeze the moment and keep it ringing.
+3. Turn **SIZE**, **SPRAY** and **POSITION** to move around inside the sound, and try the **LAYERS** for octaves.
+4. For a riser, pick 4 bars under **RISE OVER** and press **GO** four bars before your drop.
+
+To grain a sound file instead, switch **SOURCE** to **SAMPLE** and drop the file onto the GRAIN CLOUD. LUMN remembers the file with your set.
+
+## Updating
+
+Install the new version the same way. It replaces the old one. If your music app was open, quit and reopen it.
+
+## Uninstalling
+
+- **Mac:** delete `LUMN.vst3` from `/Library/Audio/Plug-Ins/VST3`, `LUMN.component` from `/Library/Audio/Plug-Ins/Components`, and `LUMN.app` from Applications.
+- **Windows:** **Settings > Apps > Installed apps > LUMN > Uninstall**.
+
+## Why the warnings?
+
+Apple and Microsoft show these warnings for any app that isn't signed by a registered developer. Signing LUMN would remove them:
+
+- **Mac:** an Apple Developer Program membership ($99 a year) gives a Developer ID. LUMN's installer builder then signs it and has Apple check it ("notarization"), so it opens with a normal double-click.
+- **Windows:** a code-signing certificate, bought each year from a certificate authority. Signed installers get a much milder warning, and the warning goes away once enough people have installed that version.

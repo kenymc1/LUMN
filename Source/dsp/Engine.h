@@ -1,0 +1,127 @@
+#pragma once
+// LUMN - the grain engine. No JUCE GUI code here, so the sound tests can run it on its own.
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_dsp/juce_dsp.h>
+#include <array>
+#include <atomic>
+#include <memory>
+#include <vector>
+#include "ParamDefs.h"
+
+namespace lumn
+{
+/** Everything the engine needs from the parameters, in plain units. */
+struct EngineParams
+{
+    int source = 0;               // 0 live, 1 sample
+    bool freeze = false;
+    float sizeMs = 180, density = 24, sprayMs = 400, position = 0.7f;   // position 0..1
+    int shape = 1, scan = 0;
+    float pitchSt = 0, driftCt = 8, reverse = 0;   // reverse 0..1
+    std::array<bool, kNumLayers> layers {};
+    int snap = 0;
+    float mix = 0.7f, tone = 0, bloom = 0.35f, width = 1.2f;   // tone -1..1, width 0..2
+    float inDb = 0, outDb = 0;
+    int riseBarsIndex = 2;
+    bool go = false;
+};
+
+struct Transport
+{
+    bool hasHost = false, playing = false;
+    double bpm = 120.0, ppq = 0.0;
+    int numerator = 4, denominator = 4;
+};
+
+/** A sound file loaded for SAMPLE mode, at its own sample rate (the engine allows for it). */
+struct SampleData
+{
+    juce::AudioBuffer<float> audio;   // 2 channels
+    double sampleRate = 48000.0;
+    juce::String name;
+    std::vector<float> overview;      // peak per bin, kOverviewBins long
+};
+
+class Engine
+{
+public:
+    static constexpr int kMaxGrains = 96;
+    static constexpr double kLiveSeconds = 8.0;
+    static constexpr int kOverviewBins = 480;
+    static constexpr int kShownGrains = 64;
+
+    Engine();
+    void prepare (double sampleRate, int maxBlock);
+    void reset();
+    /** Processes audio in place: the buffer holds the input and gets the output. */
+    void process (juce::AudioBuffer<float>& buffer, const EngineParams& p, const Transport& t);
+
+    /** SAMPLE mode's sound. The engine only reads it; the caller keeps the old one alive until it is safe to free. */
+    void setSample (std::shared_ptr<const SampleData> s) { const juce::SpinLock::ScopedLockType l (sampleLock); sample = std::move (s); }
+    std::shared_ptr<const SampleData> getSample() const { const juce::SpinLock::ScopedLockType l (sampleLock); return sample; }
+    double getSampleRate() const { return sr; }
+
+    // ---- read by the screen
+    struct ShownGrain { std::atomic<float> pos { 0 }, amp { 0 }, semis { 0 }, size { 0 }; std::atomic<bool> rev { false }; };
+    std::array<ShownGrain, kShownGrains> shown;
+    std::atomic<int> numShown { 0 };
+    std::atomic<float> shownPosition { 0.7f }, shownSpread { 0.0f };   // the read window: position 0..1 of what is recorded, spread 0..1 of the picture
+    std::atomic<float> shownCentre { 0.7f };   // the read window's centre on the picture, 0..1
+    /** Copies the source's overview (oldest on the left) into out; returns the seconds it spans. */
+    float copyOverview (std::vector<float>& out) const;
+    std::atomic<float> filledSeconds { 0.0f };
+    std::atomic<float> inLevel { 0 }, outLevel { 0 };
+    std::atomic<float> bpm { 120.0f };
+    std::atomic<bool> hostSync { false };
+    std::atomic<bool> shownSourceSample { false };   // the overview shows the loaded sample, not the live buffer
+    std::atomic<int> riseState { 0 };       // 0 idle, 1 waiting for the bar, 2 rising
+    std::atomic<float> riseProgress { 0 };  // 0..1 while rising
+    /** Output samples for the spectrum, mono. */
+    juce::AbstractFifo specFifo { 8192 };
+    std::vector<float> specData = std::vector<float> (8192);
+
+    /** The pitch, in semitones, after SNAP. Exposed for the tests. */
+    static float snapSemis (float st, int scale);
+    /** One grain's fade at t (0..1) for a SHAPE. */
+    static float window (int shape, float t);
+
+private:
+    struct Grain
+    {
+        bool active = false, rev = false, fromSample = false;
+        double pos = 0, step = 1;        // read index into the source, in samples
+        int age = 0, length = 1;
+        float gainL = 1, gainR = 1, semis = 0;
+        int shape = 1;
+        float shownPos = 0;
+    };
+
+    void startGrain (const EngineParams& p, float riseK, const SampleData* smp);
+    float readLive (int ch, double idx) const;
+    float readSample (const SampleData& s, int ch, double idx) const;
+    void updateRise (const EngineParams& p, const Transport& t, int numSamples);
+
+    double sr = 48000.0;
+    int liveCap = 1, writePos = 0, filled = 0;
+    juce::AudioBuffer<float> live;
+    std::array<float, kOverviewBins> liveOverview {};
+    int binSize = 1;
+    std::array<Grain, kMaxGrains> grains;
+    double untilNext = 0;
+    juce::Random rng { 0x1a2b3c };
+    std::shared_ptr<const SampleData> sample;
+    mutable juce::SpinLock sampleLock;
+
+    // master section
+    juce::Reverb reverb;
+    float toneLpL = 0, toneLpR = 0, toneCoef = 0;
+    juce::SmoothedValue<float> mixS, inS, outS, toneS, widthS, bloomS;
+    juce::AudioBuffer<float> wet, dry;
+    double scanPhaseFree = 0;
+
+    // rise
+    bool lastGo = false, riseOnHost = false;
+    double riseStartPpq = 0, riseLenQ = 16, lastPpq = -1, riseSeconds = 0, riseElapsed = 0;
+    float riseK = 0;   // smoothed progress the sound uses
+};
+} // namespace lumn
