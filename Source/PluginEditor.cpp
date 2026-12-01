@@ -140,6 +140,10 @@ void LumnAudioProcessorEditor::timerCallback()
     const bool kys = proc.getPlain ("keys") > 0.5f;
     if (kys != inKeys) { inKeys = kys; release.setAlpha (kys ? 1.0f : 0.45f); }
     auto i = hoverText();
+    if (i.isEmpty() && proc.getPlain ("stop") > 0.5f)
+        i = "STOPPED: the cloud is quiet and your sound stays loaded. Press PLAY at the top of the cloud to start it again.";
+    else if (i.isEmpty() && e.heldByHost.load())
+        i = "FOLLOW: the cloud waits for your DAW to play and fades out when you stop it there. Turn FOLLOW off to keep it going while stopped.";
     if (i.isEmpty() && kys)
         i = e.notesSeen.load() == 0
               ? juce::String ("KEYS: no notes yet. In Ableton, set a MIDI track's MIDI To to this track and LUMN, and its Monitor to In. In the app, pick your keyboard in the audio settings.")

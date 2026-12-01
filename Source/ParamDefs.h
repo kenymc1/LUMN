@@ -98,8 +98,14 @@ inline const std::vector<ParamDef>& paramDefs()
 
         // ---- keys (added in 0.2.0, kept last so older sessions load as they were)
         B ("keys", "Keys", false,
-           "KEYS: your MIDI keys play the cloud. Each note plays it at that note's pitch, and C3 plays it as it is. With KEYS off the cloud plays all the time.");
+           "KEYS: your MIDI keys play the cloud. Each note plays it at that note's pitch, and C3 plays it as it is. With KEYS off the cloud plays on its own.");
         F ("release", "Release", 0.02f, 10, 1.5f, "s", "RELEASE: in KEYS mode, how long a note keeps fading after you let go.", 1.5f);
+
+        // ---- play and stop (added in 0.2.1, kept last for the same reason)
+        B ("stop", "Stop", false,
+           "STOP: fades the cloud and its tail out and keeps it quiet. Press PLAY to start it again. Your dry sound still passes.");
+        B ("follow", "Follow", true,
+           "FOLLOW: the cloud plays while your DAW plays and fades out when you press stop there. Turn it off to keep the cloud going with the DAW stopped. In KEYS mode your notes decide.");
         return d;
     }();
     return defs;

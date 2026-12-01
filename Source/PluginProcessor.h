@@ -76,6 +76,9 @@ public:
     // ---- SAMPLE mode
     /** Loads a sound file for SAMPLE mode and switches to it. Returns an empty string, or what went wrong. */
     juce::String loadSample (const juce::File& file, bool switchToSample = true);
+    /** Unloads SAMPLE mode's sound, so SAMPLE goes quiet. One undo step; the set saves it cleared. */
+    void clearSample();
+    bool hasSample() const { return engine.getSample() != nullptr; }
     juce::String getSampleName() const { auto s = engine.getSample(); return s ? s->name : juce::String(); }
     juce::AudioFormatManager& getFormats() { return formats; }
 
@@ -108,7 +111,16 @@ private:
     std::atomic<float>* p (const std::string& id) const { return paramMap.at (id); }
 
     std::vector<PresetInfo> presets;
-    struct UndoEntry { Values values; juce::String name; };
+    struct UndoEntry
+    {
+        Values values; juce::String name;
+        bool withSample = false;                         // a step that loaded or cleared a sound brings that sound back too
+        std::shared_ptr<const lumn::SampleData> sample;
+        juce::String samplePath;
+    };
+    void restore (const UndoEntry& e);
+    UndoEntry currentEntry (bool withSample) const;
+    void pushSampleUndo();
     std::vector<UndoEntry> undoStack, redoStack;
     Values gestureStart;
     int gestureDepth = 0;

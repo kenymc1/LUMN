@@ -230,6 +230,8 @@ int main (int argc, char** argv)
             // FREEZE holds the cloud after the sound stops
             {
                 auto* fz = find (*inst, "Freeze");
+                find (*inst, "Follow")->setValueNotifyingHost (0.0f);   // this test host's transport stays stopped
+                pump (10);
                 play (*inst, sr, 512, 3.0, true);
                 fz->setValueNotifyingHost (1.0f);
                 pump (10);
@@ -294,8 +296,27 @@ int main (int argc, char** argv)
             {
                 applyState (*inst, { { "source", 1.0f }, { "mix", 100.0f } }, [&wav] (juce::XmlElement& x) { x.setAttribute ("samplePath", wav.getFullPathName()); });
                 bool ok = true;
+                const float quiet = play (*inst, sr, 512, 1.0, false, &ok, 0.3);
+                CHECK (ok && quiet < 1.0e-4f, "FOLLOW: with the host stopped the SAMPLE cloud waits (peak %.5f)", quiet);
+                struct PlayingHead final : juce::AudioPlayHead
+                {
+                    juce::Optional<PositionInfo> getPosition() const override
+                    {
+                        PositionInfo i; i.setIsPlaying (true); i.setBpm (120.0); i.setPpqPosition (0.0); return i;
+                    }
+                } playingHead;
+                inst->setPlayHead (&playingHead);
                 const float pk = play (*inst, sr, 512, 3.0, false, &ok, 1.0);
-                CHECK (ok && pk > 0.05f && pk <= 1.0f, "a saved sample reloads and plays in SAMPLE mode (peak %.3f)", pk);
+                CHECK (ok && pk > 0.05f && pk <= 1.0f, "a saved sample reloads and plays in SAMPLE mode with the host playing (peak %.3f)", pk);
+                auto* stop = find (*inst, "Stop");
+                CHECK (stop != nullptr && stop->isAutomatable(), "STOP can be automated");
+                stop->setValueNotifyingHost (1.0f);
+                pump (10);
+                const float stopped = play (*inst, sr, 512, 1.0, false, &ok, 0.3);
+                CHECK (ok && stopped < 1.0e-5f, "STOP silences it (peak %.6f)", stopped);
+                stop->setValueNotifyingHost (0.0f);
+                pump (10);
+                inst->setPlayHead (nullptr);
                 applyState (*inst, {}, [] (juce::XmlElement& x) { x.removeAttribute ("samplePath"); });
             }
 

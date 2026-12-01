@@ -27,6 +27,9 @@ public:
     void fileDragExit (const juce::StringArray&) override { dragOver = false; repaint(); }
     void filesDropped (const juce::StringArray& files, int, int) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    /** Unloads the sound SAMPLE mode plays. */
+    void clearSound();
 
 private:
     void paintCloud (juce::Graphics&, juce::Rectangle<float> area);
@@ -35,7 +38,9 @@ private:
     bool sampleMode() const;
 
     LumnAudioProcessor& proc;
-    juce::TextButton cloudBtn { "CLOUD" }, specBtn { "SPECTRUM" }, loadBtn { "LOAD SOUND" };
+    juce::TextButton cloudBtn { "CLOUD" }, specBtn { "SPECTRUM" }, loadBtn { "LOAD SOUND" }, clearBtn { "CLEAR" };
+    ParamToggle stopBtn, followBtn;
+    bool running = true, waitingForHost = false, stopped = false;
     int view = 0;
     bool dragOver = false;
 

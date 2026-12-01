@@ -59,6 +59,8 @@ void Engine::reset()
     lastPpq = -1;
     numShown = 0;
     filledSeconds = 0;
+    oldSample.reset(); oldFadeLeft = 0;
+    runGain = 1.0f; wasRunning = true;
 }
 
 float Engine::window (int shape, float t)
@@ -287,6 +289,7 @@ void Engine::startGrain (const EngineParams& p, float rk, const SampleData* smp,
 
     g->active = true;
     g->fromSample = useSample;
+    g->fromOld = false;
     g->rev = rng.nextFloat() < p.reverse;
     g->length = lenS;
     g->age = 0;
@@ -372,6 +375,24 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
     shownPosition = reflect01 (p.position + 0.35f * (tri - 0.5f));
 
     auto smp = getSample();
+    // a cleared or replaced sound: its grains fade out over a moment instead of stopping dead
+    if (smp != lastSample)
+    {
+        bool any = false;
+        for (auto& g : grains)
+        {
+            if (g.fromOld) g.active = false;   // a sound already fading goes now
+            else if (g.active && g.fromSample) { g.fromOld = true; any = true; }
+        }
+        oldSample.reset();
+        oldFadeLeft = 0;
+        if (any)
+        {
+            oldSample = lastSample;
+            oldFadeLen = oldFadeLeft = std::max (1, (int) (kSwapFadeS * sr));
+        }
+        lastSample = smp;
+    }
     const bool useSample = p.source == 1;
     shownSourceSample = useSample;
     const double Lshow = useSample ? (smp ? (double) smp->audio.getNumSamples() : 1.0) : (double) liveCap;
@@ -405,6 +426,15 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
     const auto midiEnd = mb.cend();
     if (! p.keys)
         for (const auto ev : mb) if (ev.getMessage().isNoteOn()) ++notesSeen;   // so the screen can say notes are arriving
+    const bool run = shouldRun (p, t);
+    running = run;
+    heldByHost = ! p.stop && ! run;
+    if (run && ! wasRunning)
+    {
+        untilNext = 0.0;   // PLAY starts the cloud straight away
+        for (auto& v : voices) v.untilNext = 0.0;
+    }
+    wasRunning = run;
     for (int i = 0; i < n; ++i)
     {
         if (p.keys)
@@ -417,6 +447,7 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
                 if (! v.active) continue;
                 if (v.held || v.sustained) v.env += attackCoef * (1.0f - v.env);
                 else if ((v.env *= releaseCoef) < 0.001f) { v.active = false; continue; }
+                if (! run) continue;   // STOP: notes keep their place, but start no grains
                 v.untilNext -= 1.0;
                 if (v.untilNext <= 0.0)
                 {
@@ -425,7 +456,7 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
                 }
             }
         }
-        else
+        else if (run)
         {
             untilNext -= 1.0;
             if (untilNext <= 0.0)
@@ -445,7 +476,13 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
                 w *= v.env * (0.35f + 0.65f * v.vel);
             }
             float l, r;
-            if (g.fromSample)
+            if (g.fromOld)
+            {
+                if (oldSample == nullptr || oldFadeLeft <= 0) { g.active = false; continue; }
+                w *= (float) oldFadeLeft / (float) oldFadeLen;
+                l = readSample (*oldSample, 0, g.pos); r = readSample (*oldSample, 1, g.pos);
+            }
+            else if (g.fromSample)
             {
                 if (smp == nullptr) { g.active = false; continue; }
                 l = readSample (*smp, 0, g.pos); r = readSample (*smp, 1, g.pos);
@@ -456,6 +493,12 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
             g.pos += g.step;
             if (++g.age >= g.length) g.active = false;
         }
+        if (oldFadeLeft > 0) --oldFadeLeft;
+    }
+    if (oldFadeLeft <= 0 && oldSample != nullptr)
+    {
+        for (auto& g : grains) if (g.fromOld) g.active = false;
+        oldSample.reset();
     }
     {
         int k = 0;
@@ -503,6 +546,24 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
     rp.freezeMode = 0.0f;
     reverb.setParameters (rp);
     reverb.processStereo (wl, wr, n);
+
+    // STOP (or FOLLOW with the host stopped): fade the whole cloud, bloom tail too, then rest
+    {
+        const float target = run ? 1.0f : 0.0f;
+        const float step = 1.0f / std::max (1.0f, (run ? 0.02f : kStopFadeS) * (float) sr);
+        if (runGain != target || target < 1.0f)
+            for (int i = 0; i < n; ++i)
+            {
+                runGain = target > runGain ? std::min (target, runGain + step) : std::max (target, runGain - step);
+                const float g = runGain * runGain;
+                wl[i] *= g; wr[i] *= g;
+            }
+        if (! run && runGain <= 0.0f)
+        {
+            for (auto& g : grains) g.active = false;
+            reverb.reset();   // so PLAY starts clean, without the old tail
+        }
+    }
 
     float outPk = 0.0f;
     for (int i = 0; i < n; ++i)

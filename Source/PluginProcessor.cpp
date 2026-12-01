@@ -18,9 +18,9 @@ juce::String formatValue (const ParamDef& d, float v)
 }
 
 /** Parameters that are a press, not a setting: undo, presets and snapshots leave them alone. */
-bool isAction (const std::string& id) { return id == "freeze" || id == "rise_go"; }
+bool isAction (const std::string& id) { return id == "freeze" || id == "rise_go" || id == "stop"; }
 /** Parameters that belong to the session rather than to a sound. */
-bool isSession (const std::string& id) { return id == "source" || id == "in_gain" || id == "out_gain" || id == "keys"; }
+bool isSession (const std::string& id) { return id == "source" || id == "in_gain" || id == "out_gain" || id == "keys" || id == "follow"; }
 
 constexpr double kMaxSampleSeconds = 120.0;
 } // namespace
@@ -113,6 +113,7 @@ EngineParams LumnAudioProcessor::readParams() const
     e.inDb = v ("in_gain"); e.outDb = v ("out_gain");
     e.riseBarsIndex = i ("rise_bars"); e.go = b ("rise_go");
     e.keys = b ("keys"); e.releaseS = v ("release");
+    e.stop = b ("stop"); e.follow = b ("follow");
     return e;
 }
 
@@ -206,24 +207,53 @@ void LumnAudioProcessor::parameterGestureChanged (int index, bool starting)
         pushUndo (std::move (gestureStart));
 }
 
+LumnAudioProcessor::UndoEntry LumnAudioProcessor::currentEntry (bool withSample) const
+{
+    UndoEntry e { captureValues(), getPresetName() };
+    if (withSample)
+    {
+        e.withSample = true;
+        e.sample = engine.getSample();
+        e.samplePath = apvts.state.getProperty ("samplePath").toString();
+    }
+    return e;
+}
+
+void LumnAudioProcessor::restore (const UndoEntry& e)
+{
+    applyValues (e.values, false);
+    apvts.state.setProperty ("presetName", e.name, nullptr);
+    if (e.withSample)
+    {
+        if (e.sample != engine.getSample()) setSample (e.sample);
+        if (e.samplePath.isEmpty()) apvts.state.removeProperty ("samplePath", nullptr);
+        else apvts.state.setProperty ("samplePath", e.samplePath, nullptr);
+    }
+}
+
+void LumnAudioProcessor::pushSampleUndo()
+{
+    undoStack.push_back (currentEntry (true));
+    if (undoStack.size() > 64) undoStack.erase (undoStack.begin());
+    redoStack.clear();
+}
+
 void LumnAudioProcessor::undo()
 {
     if (undoStack.empty()) return;
-    redoStack.push_back ({ captureValues(), getPresetName() });
     auto e = std::move (undoStack.back());
     undoStack.pop_back();
-    applyValues (e.values, false);
-    apvts.state.setProperty ("presetName", e.name, nullptr);
+    redoStack.push_back (currentEntry (e.withSample));
+    restore (e);
 }
 
 void LumnAudioProcessor::redo()
 {
     if (redoStack.empty()) return;
-    undoStack.push_back ({ captureValues(), getPresetName() });
     auto e = std::move (redoStack.back());
     redoStack.pop_back();
-    applyValues (e.values, false);
-    apvts.state.setProperty ("presetName", e.name, nullptr);
+    undoStack.push_back (currentEntry (e.withSample));
+    restore (e);
 }
 
 //==============================================================================
@@ -469,10 +499,33 @@ juce::String LumnAudioProcessor::loadSample (const juce::File& file, bool switch
         sd->overview[(size_t) b] = std::max (sd->audio.getMagnitude (0, s0, n), sd->audio.getMagnitude (1, s0, n));
     }
 
-    setSample (sd);
-    apvts.state.setProperty ("samplePath", file.getFullPathName(), nullptr);
-    if (switchToSample && p ("source")->load() < 0.5f) setParamPlain ("source", 1.0f);
+    if (switchToSample)
+    {
+        // loading from the screen is one undo step, sound and SOURCE together
+        const auto before = currentEntry (true);
+        setSample (sd);
+        apvts.state.setProperty ("samplePath", file.getFullPathName(), nullptr);
+        applyingBulk = true;
+        if (p ("source")->load() < 0.5f) setParamPlain ("source", 1.0f);
+        applyingBulk = false;
+        undoStack.push_back (before);
+        if (undoStack.size() > 64) undoStack.erase (undoStack.begin());
+        redoStack.clear();
+    }
+    else
+    {
+        setSample (sd);
+        apvts.state.setProperty ("samplePath", file.getFullPathName(), nullptr);
+    }
     return {};
+}
+
+void LumnAudioProcessor::clearSample()
+{
+    if (engine.getSample() == nullptr && ! apvts.state.hasProperty ("samplePath")) return;
+    pushSampleUndo();
+    setSample (nullptr);
+    apvts.state.removeProperty ("samplePath", nullptr);
 }
 
 void LumnAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
@@ -495,6 +548,7 @@ void LumnAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
             undoStack.clear(); redoStack.clear();
             const juce::File f (apvts.state.getProperty ("samplePath").toString());
             if (f.existsAsFile()) loadSample (f, false);
+            else setSample (nullptr);   // a set saved with no sound (or a cleared one) opens with none
         }
 }
 

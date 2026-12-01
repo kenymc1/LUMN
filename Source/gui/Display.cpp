@@ -13,9 +13,16 @@ float hash01 (float x)
 const juce::Rectangle<float> waveArea (14.0f, 36.0f, 940.0f, 118.0f);
 }
 
-Display::Display (LumnAudioProcessor& p) : proc (p)
+Display::Display (LumnAudioProcessor& p)
+    : proc (p), stopBtn (p.apvts, "stop", "STOP"), followBtn (p.apvts, "follow", "FOLLOW")
 {
-    for (auto* b : { &cloudBtn, &specBtn, &loadBtn })
+    for (auto* b : { &stopBtn, &followBtn })
+    {
+        styleChip (*b, 8.5f, false);
+        b->getProperties().set ("radius", 10.0);
+        addAndMakeVisible (b);
+    }
+    for (auto* b : { &cloudBtn, &specBtn, &loadBtn, &clearBtn })
     {
         styleChip (*b, 8.5f, false);
         b->getProperties().set ("radius", 10.0);
@@ -24,16 +31,23 @@ Display::Display (LumnAudioProcessor& p) : proc (p)
     cloudBtn.onClick = [this] { setView (0); };
     specBtn.onClick = [this] { setView (1); };
     loadBtn.onClick = [this] { chooseFile(); };
+    clearBtn.onClick = [this] { clearSound(); };
+    clearBtn.setTooltip ("CLEAR: unloads the sound, so SAMPLE goes quiet until you load another. UNDO brings it back.");
     cloudBtn.setTooltip ("CLOUD: the sound LUMN reads from, the window it reads, and every grain as a dot.");
     specBtn.setTooltip ("SPECTRUM: what comes out of LUMN, low notes on the left, high on the right.");
     loadBtn.setTooltip ("LOAD SOUND: pick a WAV, AIFF, FLAC or MP3 for SAMPLE mode. You can also drop a file onto the cloud.");
-    setTooltip ("GRAIN CLOUD: each dot is a grain. Higher dots are tuned higher, bigger dots last longer, hollow dots play backwards. Drop a sound file here to grain it.");
+    setTooltip ("GRAIN CLOUD: each dot is a grain. Higher dots are tuned higher, bigger dots last longer, hollow dots play backwards. Drop a sound file here to grain it, or right-click to load or clear one.");
     setView (p.getView());
 }
 
 void Display::resized()
 {
-    loadBtn.setBounds (620, 9, 92, 20);
+    // STOP and FOLLOW sit next to CLEAR and LOAD SOUND, or take their place in LIVE IN
+    const int x = sample ? 430 : 588;
+    stopBtn.setBounds (x, 9, 56, 20);
+    followBtn.setBounds (x + 60, 9, 62, 20);
+    clearBtn.setBounds (566, 9, 54, 20);
+    loadBtn.setBounds (624, 9, 90, 20);
     cloudBtn.setBounds (720, 9, 64, 20);
     specBtn.setBounds (790, 9, 84, 20);
 }
@@ -53,10 +67,17 @@ void Display::update()
 {
     if (proc.getView() != view) setView (proc.getView());
     auto& e = proc.getEngine();
-    sample = sampleMode();
+    if (const bool sm = sampleMode(); sm != sample) { sample = sm; resized(); }
     loadBtn.setVisible (sample);
+    clearBtn.setVisible (sample && proc.hasSample());
     frozen = proc.getPlain ("freeze") > 0.5f;
     sampleName = proc.getSampleName();
+    stopped = proc.getPlain ("stop") > 0.5f;
+    running = e.running.load();
+    waitingForHost = e.heldByHost.load();
+    stopBtn.setButtonText (stopped ? "PLAY" : "STOP");
+    stopBtn.setTooltip (stopped ? "PLAY: starts the cloud again."
+                                : "STOP: fades the cloud and its tail out and keeps it quiet, sound still loaded. Press again to PLAY. Your dry sound still passes.");
     keysText = {};
     if (proc.getPlain ("keys") > 0.5f)
     {
@@ -133,13 +154,42 @@ void Display::paint (juce::Graphics& g)
         g.setGradientFill (col::opal (p.getBounds()));
         g.fillPath (p);
         juce::String line;
-        if (view == 1) line = "what comes out of LUMN, low to high";
-        else if (sample) line = sampleName.isNotEmpty() ? sampleName + ", with every grain shown live" : "drop a sound file here, or press LOAD SOUND";
-        else line = "the last 8 seconds of what you feed it, with every grain shown live";
-        text (g, p.getBounds().getRight() + 16.0f, 15.0f, line, col::muted, 8.5f, W::regular);
+        if (stopped) line = "stopped. Press PLAY to start it again";
+        else if (waitingForHost) line = "waiting for your DAW to play (FOLLOW is on)";
+        else if (view == 1) line = "what comes out of LUMN, low to high";
+        else if (sample) line = sampleName.isNotEmpty() ? sampleName + ", every grain shown live" : "drop a sound file here, or press LOAD SOUND";
+        else line = "the last 8 seconds it heard, every grain shown live";
+        // keep it clear of the buttons on the right
+        const float x0 = p.getBounds().getRight() + 16.0f, room = (float) stopBtn.getX() - 12.0f - x0;
+        const auto lf = LnF::inter (W::regular, 8.5f);
+        if (juce::GlyphArrangement::getStringWidth (lf, line) > room)
+        {
+            while (line.length() > 4 && juce::GlyphArrangement::getStringWidth (lf, line + "...") > room) line = line.dropLastCharacters (1);
+            line = line.trimEnd() + "...";
+        }
+        text (g, x0, 15.0f, line, stopped || waitingForHost ? col::lo : col::muted, 8.5f, stopped || waitingForHost ? W::bold : W::regular);
+        // a thin line between play controls and the sound controls
+        if (sample)
+        {
+            g.setColour (col::edge);
+            g.fillRect ((float) followBtn.getRight() + 7.0f, 12.0f, 1.0f, 14.0f);
+        }
     }
     if (view == 1) paintSpectrum (g, waveArea);
     else paintCloud (g, waveArea);
+
+    if ((stopped || waitingForHost) && ! running)
+    {
+        const juce::String msg = stopped ? "STOPPED" : "WAITING FOR YOUR DAW";
+        const auto f = LnF::inter (W::extraBold, 9.0f, 2.0f);
+        const float w = juce::GlyphArrangement::getStringWidth (f, msg) + 36.0f;
+        const juce::Rectangle<float> pill (waveArea.getCentreX() - w * 0.5f, waveArea.getCentreY() - 13.0f, w, 26.0f);
+        g.setColour (col::panel.withAlpha (0.92f));
+        g.fillRoundedRectangle (pill, 13.0f);
+        g.setColour (col::edge);
+        g.drawRoundedRectangle (pill, 13.0f, 1.0f);
+        text (g, pill.getCentreX(), pill.getY() + 7.5f, msg, col::lo, 9.0f, W::extraBold, 0, 2.0f);
+    }
 
     if (dragOver)
     {
@@ -293,7 +343,29 @@ void Display::filesDropped (const juce::StringArray& files, int, int)
 
 void Display::mouseUp (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu()) return;
     if (sample && sampleName.isEmpty() && view == 0 && waveArea.contains (e.position)) chooseFile();
+}
+
+void Display::mouseDown (const juce::MouseEvent& e)
+{
+    if (! e.mods.isPopupMenu()) return;
+    juce::PopupMenu m;
+    m.addItem (1, "Load sound...");
+    m.addItem (2, "Clear sound", proc.hasSample());
+    juce::Component::SafePointer<Display> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe] (int r)
+    {
+        if (safe == nullptr) return;
+        if (r == 1) safe->chooseFile();
+        if (r == 2) safe->clearSound();
+    });
+}
+
+void Display::clearSound()
+{
+    proc.clearSample();
+    update();
 }
 
 void Display::chooseFile()

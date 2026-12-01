@@ -6,9 +6,9 @@ This copy of LUMN isn't signed by Apple or Microsoft yet, so your computer will 
 
 ## Mac (macOS 11 or later, Apple Silicon or Intel)
 
-1. Double-click **LUMN-0.2.0-mac.pkg**. If you got a .zip, double-click it first to get the .pkg.
+1. Double-click **LUMN-0.2.1-mac.pkg**. If you got a .zip, double-click it first to get the .pkg.
 2. macOS says it can't check the file for malware. That's because it isn't signed yet. Click **Done** (or **OK**).
-3. Open **System Settings > Privacy & Security**. Scroll down to the message about LUMN-0.2.0-mac.pkg and click **Open Anyway**. Enter your Mac password, then click **Open Anyway** again.
+3. Open **System Settings > Privacy & Security**. Scroll down to the message about LUMN-0.2.1-mac.pkg and click **Open Anyway**. Enter your Mac password, then click **Open Anyway** again.
    - On macOS 14 (Sonoma) or older, you can instead right-click the .pkg, choose **Open**, then click **Open**.
 4. Follow the installer. It installs:
    - **VST3:** for Ableton Live and most music apps
@@ -19,7 +19,7 @@ The first time you open the LUMN app, macOS asks to use the microphone. Say **OK
 
 ## Windows (10 or 11, 64-bit)
 
-1. Double-click **LUMN-0.2.0-windows.exe**. If you got a .zip, right-click it, choose **Extract All**, then open the .exe inside.
+1. Double-click **LUMN-0.2.1-windows.exe**. If you got a .zip, right-click it, choose **Extract All**, then open the .exe inside.
    - Your web browser may warn about the download first. Choose **Keep** (in Edge, click **...** then **Keep**, then **Show more > Keep anyway**).
 2. Windows shows **"Windows protected your PC"**. Click **More info**, then **Run anyway**.
 3. Click **Yes** when Windows asks for permission, then follow the installer. The plugin goes to `C:\Program Files\Common Files\VST3`, the folder every music app checks.
@@ -39,7 +39,14 @@ In Logic or GarageBand, LUMN is under **Audio FX > Audio Units > McEastlandAudio
 3. Turn **SIZE**, **SPRAY** and **POSITION** to move around inside the sound, and try the **LAYERS** for octaves.
 4. For a riser, pick 4 bars under **RISE OVER** and press **GO** four bars before your drop.
 
-To grain a sound file instead, switch **SOURCE** to **SAMPLE** and drop the file onto the GRAIN CLOUD. LUMN remembers the file with your set.
+To grain a sound file instead, switch **SOURCE** to **SAMPLE** and drop the file onto the GRAIN CLOUD. LUMN remembers the file with your set. To take it out, press **CLEAR** next to LOAD SOUND, or right-click the cloud and pick **Clear sound**. UNDO brings it back.
+
+## Stopping the cloud
+
+A loaded sound plays on its own, so LUMN gives you two ways to stop it, both at the top of the GRAIN CLOUD:
+
+- **STOP:** fades the cloud and its tail out in a moment and keeps it quiet, with your sound still loaded. The button turns into **PLAY**; press it to start again.
+- **FOLLOW:** on by default. The cloud plays while Live plays and fades out when you press stop in Live. Turn it off if you want the cloud to keep going with Live stopped. In KEYS mode it plays while you hold notes, whatever Live is doing.
 
 ## Play LUMN from your keys
 

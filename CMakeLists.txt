@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(LUMN VERSION 0.2.0 LANGUAGES C CXX)
+project(LUMN VERSION 0.2.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -110,6 +110,15 @@ if(LUMN_BUILD_TESTS)
         target_compile_definitions(LumnHostTest PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
         target_link_libraries(LumnHostTest PRIVATE juce::juce_audio_processors juce::juce_audio_formats juce::juce_gui_basics
             juce::juce_recommended_config_flags)
+
+        # Drives LUMN's own processor directly: loading and clearing a sound, undo, and saving it with the set.
+        juce_add_console_app(LumnStateTests PRODUCT_NAME "LumnStateTests")
+        target_sources(LumnStateTests PRIVATE Tests/StateTests.cpp)
+        # it builds with the plugin's own settings and links its compiled code, so JUCE isn't compiled twice
+        target_include_directories(LumnStateTests PRIVATE Source $<TARGET_PROPERTY:LUMN,INCLUDE_DIRECTORIES>)
+        target_compile_definitions(LumnStateTests PRIVATE $<TARGET_PROPERTY:LUMN,COMPILE_DEFINITIONS>)
+        target_link_libraries(LumnStateTests PRIVATE LUMN juce::juce_recommended_config_flags)
+        add_test(NAME LumnStateTests COMMAND LumnStateTests)
 
         # Opens LUMN in a window playing a sound through it, to look at the screen without a DAW.
         juce_add_console_app(LumnUiPreview PRODUCT_NAME "LumnUiPreview")

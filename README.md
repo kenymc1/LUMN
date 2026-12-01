@@ -4,7 +4,8 @@ A granular texture engine by McEastlandAudio, in the same family as HITT, CKT an
 
 ![LUMN](docs/screenshots/lumn-live.png)
 
-- **SOURCE:** LIVE IN grains the last 8 seconds of the track it sits on. SAMPLE grains a sound file: drop a WAV, AIFF, FLAC or OGG onto the GRAIN CLOUD, or press LOAD SOUND.
+- **SOURCE:** LIVE IN grains the last 8 seconds of the track it sits on. SAMPLE grains a sound file: drop a WAV, AIFF, FLAC or OGG onto the GRAIN CLOUD, or press LOAD SOUND. CLEAR (or a right-click on the cloud) unloads it, and UNDO brings it back.
+- **STOP and FOLLOW:** at the top of the GRAIN CLOUD. STOP fades the cloud and its tail out and keeps it quiet until you press PLAY. FOLLOW (on by default) plays the cloud only while your DAW plays, so pressing stop in Live stops LUMN too. In KEYS mode your notes decide.
 - **GRAIN CLOUD:** shows the sound and every grain as it plays. Hollow dots are grains playing backwards. SPECTRUM shows what comes out of LUMN instead.
 - **GRAIN:** SIZE, DENSITY, SPRAY and POSITION, a SHAPE for each grain (soft, bell, sharp or swell) and SCAN, which holds still, walks through the sound in time with your track, or drifts freely.
 - **PITCH:** PITCH, DRIFT and REVERSE, plus LAYERS that stack the cloud an octave down, a fifth up, an octave up and an octave and a fifth up. SNAP keeps grains on major, minor or pentatonic steps, or on octaves only.

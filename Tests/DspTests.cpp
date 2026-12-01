@@ -316,6 +316,92 @@ static void note (juce::MidiBuffer& m, int pos, int len, int nn, double on, doub
     if (b >= pos && b < pos + len) m.addEvent (juce::MidiMessage::noteOff (1, nn), b - pos);
 }
 
+/** A 2-second 330 Hz tone at 44.1 kHz, like a loaded sound file. */
+static std::shared_ptr<SampleData> makeTone (double hz = 330.0)
+{
+    auto sd = std::make_shared<SampleData>();
+    sd->sampleRate = 44100.0;
+    sd->name = "tone";
+    sd->audio.setSize (2, 44100 * 2);
+    for (int i = 0; i < sd->audio.getNumSamples(); ++i)
+    {
+        const float x = 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * hz * i / 44100.0);
+        sd->audio.setSample (0, i, x); sd->audio.setSample (1, i, x);
+    }
+    sd->overview.assign ((size_t) Engine::kOverviewBins, 0.5f);
+    return sd;
+}
+
+/** The biggest jump from one sample to the next: a cut shows up as a big one. */
+static float maxStep (const juce::AudioBuffer<float>& b, int start, int len)
+{
+    float m = 0.0f;
+    for (int c = 0; c < b.getNumChannels(); ++c)
+        for (int i = std::max (1, start); i < std::min (b.getNumSamples(), start + len); ++i)
+            m = std::max (m, std::abs (b.getSample (c, i) - b.getSample (c, i - 1)));
+    return m;
+}
+
+static void testStop()
+{
+    std::printf ("STOP, PLAY and FOLLOW\n");
+    const int at = (int) (kSr * 2.0);
+    {
+        Engine e; e.prepare (kSr, kBlock); e.setSample (makeTone());
+        EngineParams p; p.source = 1; p.mix = 1.0f;
+        auto r = run (e, p, 4.0, 0.0, [&] (int pos, EngineParams& q, Transport&) { q.stop = pos >= at && pos < (int) (kSr * 3.0); });
+        const float before = rms (r.out, (int) kSr, (int) kSr);
+        const float after = rms (r.out, at + (int) (kSr * 0.15), (int) (kSr * 0.8));
+        const float again = rms (r.out, (int) (kSr * 3.3), (int) (kSr * 0.6));
+        CHECK (r.ok && before > 0.02f && after < 1.0e-5f, "STOP silences a playing SAMPLE cloud, bloom tail too, within 0.15 s (rms %.3f then %.7f)", before, after);
+        const float steady = maxStep (r.out, (int) kSr, (int) kSr), fade = maxStep (r.out, at - 100, (int) (kSr * 0.15));
+        CHECK (fade <= steady * 1.2f + 1.0e-4f, "it fades rather than clicks (step %.4f against %.4f playing)", fade, steady);
+        CHECK (again > 0.5f * before, "PLAY brings the cloud straight back (rms %.3f)", again);
+        CHECK (e.running.load(), "the screen sees it playing again");
+    }
+    {
+        Engine e; e.prepare (kSr, kBlock); e.setSample (makeTone());
+        EngineParams p; p.source = 1; p.mix = 1.0f; p.follow = true;
+        Transport t; t.hasHost = true; t.playing = false; t.bpm = 120.0;
+        auto r = run (e, p, 4.0, 0.0, [&] (int pos, EngineParams&, Transport& tt) { tt.playing = pos >= (int) kSr && pos < at; }, t);
+        const float idle = rms (r.out, 0, (int) (kSr * 0.9));
+        const float playing = rms (r.out, (int) (kSr * 1.3), (int) (kSr * 0.6));
+        const float stopped = rms (r.out, at + (int) (kSr * 0.15), (int) (kSr * 1.5));
+        CHECK (r.ok && idle < 1.0e-5f, "FOLLOW: quiet while the host is stopped (rms %.7f)", idle);
+        CHECK (playing > 0.02f, "FOLLOW: plays when the host plays (rms %.3f)", playing);
+        CHECK (stopped < 1.0e-5f && e.heldByHost.load(), "FOLLOW: fades out when the host stops (rms %.7f)", stopped);
+    }
+    {
+        Engine e; e.prepare (kSr, kBlock); e.setSample (makeTone());
+        EngineParams p; p.source = 1; p.mix = 1.0f; p.follow = true;
+        Transport t; t.hasHost = true; t.playing = true;
+        auto r = run (e, p, 2.0, 0.0, {}, t);
+        CHECK (r.ok && rms (r.out, (int) kSr, (int) kSr / 2) > 0.02f, "FOLLOW with the host playing changes nothing");
+        p.follow = false; t.playing = false;
+        auto r2 = run (e, p, 1.0, 0.0, {}, t);
+        CHECK (rms (r2.out, (int) kSr / 2, (int) kSr / 2) > 0.02f, "FOLLOW off: keeps playing with the host stopped");
+    }
+    {
+        Engine e; e.prepare (kSr, kBlock); e.setSample (makeTone());
+        EngineParams p; p.source = 1; p.mix = 1.0f; p.follow = true; p.keys = true;
+        Transport t; t.hasHost = true; t.playing = false;
+        auto r = run (e, p, 1.5, 0.0, {}, t, [&] (int pos, int len, juce::MidiBuffer& m)
+        {
+            if (pos <= 0 && 0 < pos + len) m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0);
+        });
+        CHECK (r.ok && rms (r.out, (int) (kSr * 0.5), (int) (kSr * 0.5)) > 0.02f, "KEYS still plays with the host stopped: your notes decide");
+    }
+    {
+        Engine e; e.prepare (kSr, kBlock); e.setSample (makeTone());
+        EngineParams p; p.source = 1; p.mix = 1.0f; p.bloom = 0.0f;
+        auto r = run (e, p, 3.0, 0.0, [&] (int pos, EngineParams&, Transport&) { if (pos >= at && e.getSample() != nullptr) e.setSample (nullptr); });
+        const float steady = maxStep (r.out, (int) kSr, (int) kSr), cut = maxStep (r.out, at - 100, (int) (kSr * 0.1));
+        CHECK (r.ok && cut <= steady * 1.2f + 1.0e-4f, "CLEAR fades the cloud out rather than cutting it (step %.4f against %.4f)", cut, steady);
+        const float first = rms (r.out, at, 64), rest = rms (r.out, at + (int) (kSr * 0.05), (int) (kSr * 0.5));
+        CHECK (first > 1.0e-3f && rest < 1.0e-5f, "and it is gone within 50 ms (rms %.4f then %.7f)", first, rest);
+    }
+}
+
 static void testKeys()
 {
     std::printf ("KEYS\n");
@@ -412,6 +498,7 @@ int main()
     testScan();
     testRise();
     testKeys();
+    testStop();
     std::printf ("\n%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

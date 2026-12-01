@@ -26,6 +26,8 @@ struct EngineParams
     bool go = false;
     bool keys = false;            // KEYS: MIDI notes play the cloud, each at its own pitch
     float releaseS = 1.5f;        // how long a note fades after you let go
+    bool stop = false;            // STOP: the cloud fades out and stays quiet until PLAY
+    bool follow = false;          // FOLLOW: with KEYS off, the cloud plays only while the host is playing
 };
 
 struct Transport
@@ -82,6 +84,13 @@ public:
     std::atomic<int> notesSeen { 0 };       // note-ons received since the plugin opened
     std::atomic<int> riseState { 0 };       // 0 idle, 1 waiting for the bar, 2 rising
     std::atomic<float> riseProgress { 0 };  // 0..1 while rising
+    std::atomic<bool> running { true };     // false while STOP or FOLLOW holds the cloud quiet
+    std::atomic<bool> heldByHost { false }; // FOLLOW is holding it because the host is stopped
+
+    /** Whether the cloud should be playing now. */
+    static bool shouldRun (const EngineParams& p, const Transport& t) { return ! p.stop && ! (p.follow && ! p.keys && t.hasHost && ! t.playing); }
+    static constexpr float kStopFadeS = 0.08f;   // how long STOP takes to fade the cloud out
+    static constexpr float kSwapFadeS = 0.03f;   // how long a cleared or replaced sound takes to fade out
     /** Output samples for the spectrum, mono. */
     juce::AbstractFifo specFifo { 8192 };
     std::vector<float> specData = std::vector<float> (8192);
@@ -100,6 +109,7 @@ private:
         float gainL = 1, gainR = 1, semis = 0;
         int shape = 1;
         int voice = -1;                  // the KEYS note it belongs to, or -1
+        bool fromOld = false;            // reads the sound that was just cleared or replaced, fading out
         float shownPos = 0;
     };
 
@@ -135,6 +145,10 @@ private:
     juce::Random rng { 0x1a2b3c };
     std::shared_ptr<const SampleData> sample;
     mutable juce::SpinLock sampleLock;
+    std::shared_ptr<const SampleData> lastSample, oldSample;   // the sound playing last block, and one fading out
+    int oldFadeLeft = 0, oldFadeLen = 1;
+    float runGain = 1.0f;                // fades the whole cloud, bloom included, for STOP
+    bool wasRunning = true;
 
     // master section
     juce::Reverb reverb;

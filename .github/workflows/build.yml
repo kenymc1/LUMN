@@ -41,6 +41,8 @@ jobs:
         run: cmake --build build
       - name: Sound tests
         run: ./build/LumnDspTests_artefacts/$BUILD_TYPE/LumnDspTests
+      - name: Loading, clearing and saving a sound
+        run: xvfb-run -a ./build/LumnStateTests_artefacts/$BUILD_TYPE/LumnStateTests
       - name: Load the VST3 like a DAW does
         run: xvfb-run -a ./build/LumnHostTest_artefacts/$BUILD_TYPE/LumnHostTest build/LUMN_artefacts/$BUILD_TYPE/VST3/LUMN.vst3
       - name: pluginval (third-party plugin validator by Tracktion)
