@@ -161,6 +161,7 @@ public:
     bool hasMidiMap() const;
 
 private:
+    static BusesProperties makeBuses();
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
     using Values = std::vector<float>;   // every parameter's plain value, in paramDefs() order

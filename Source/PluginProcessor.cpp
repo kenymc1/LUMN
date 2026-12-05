@@ -69,17 +69,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout LumnAudioProcessor::createLa
     return layout;
 }
 
-static juce::AudioProcessor::BusesProperties lumnBuses()
+juce::AudioProcessor::BusesProperties LumnAudioProcessor::makeBuses()
 {
     if (LumnAudioProcessor::isInstrument())
-        return juce::AudioProcessor::BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true);
-    return juce::AudioProcessor::BusesProperties()
+        return BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true);
+    return BusesProperties()
                .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                .withOutput ("Output", juce::AudioChannelSet::stereo(), true);
 }
 
 LumnAudioProcessor::LumnAudioProcessor()
-    : AudioProcessor (lumnBuses()),
+    : AudioProcessor (makeBuses()),
       apvts (*this, nullptr, isInstrument() ? "LUMNI" : "LUMN", createLayout())
 {
     static_assert (kMaxParams >= 128, "room for every parameter");
