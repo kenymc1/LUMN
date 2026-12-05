@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(LUMN VERSION 0.3.0 LANGUAGES C CXX)
+project(LUMN VERSION 0.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,39 +33,15 @@ if(LUMN_BUILD_PLUGIN)
         list(APPEND LUMN_FORMATS AU)
     endif()
 
+    # LUMN 0.4 is an instrument only: play it from a MIDI track. A new plugin code, so hosts see it as a new plugin
+    # (sets made with the 0.3 effect or LUMN Instrument open with those missing).
     juce_add_plugin(LUMN
         PRODUCT_NAME "LUMN"
         COMPANY_NAME "McEastlandAudio"
         BUNDLE_ID com.mceastlandaudio.lumn
         PLUGIN_MANUFACTURER_CODE McEm
-        PLUGIN_CODE Lum1
+        PLUGIN_CODE Lum4
         FORMATS ${LUMN_FORMATS}
-        IS_SYNTH FALSE
-        NEEDS_MIDI_INPUT TRUE
-        NEEDS_MIDI_OUTPUT FALSE
-        IS_MIDI_EFFECT FALSE
-        EDITOR_WANTS_KEYBOARD_FOCUS FALSE
-        MICROPHONE_PERMISSION_ENABLED TRUE
-        MICROPHONE_PERMISSION_TEXT "LUMN listens to your audio input so it can turn it into a grain cloud."
-        VST3_CATEGORIES Fx
-        AU_MAIN_TYPE kAudioUnitType_MusicEffect
-        ICON_BIG Resources/icon/LUMN-icon-1024.png
-        ICON_SMALL Resources/icon/LUMN-icon-256.png
-        COPY_PLUGIN_AFTER_BUILD FALSE)
-
-    # LUMN Instrument: the same code built as a synth for a MIDI track. It plays a built-in sound or a file of your own
-    # from your notes. No standalone app: the effect's app already plays from your keys.
-    set(LUMN_INST_FORMATS VST3)
-    if(APPLE)
-        list(APPEND LUMN_INST_FORMATS AU)
-    endif()
-    juce_add_plugin(LUMNInstrument
-        PRODUCT_NAME "LUMN Instrument"
-        COMPANY_NAME "McEastlandAudio"
-        BUNDLE_ID com.mceastlandaudio.lumninstrument
-        PLUGIN_MANUFACTURER_CODE McEm
-        PLUGIN_CODE LumI
-        FORMATS ${LUMN_INST_FORMATS}
         IS_SYNTH TRUE
         NEEDS_MIDI_INPUT TRUE
         NEEDS_MIDI_OUTPUT FALSE
@@ -86,7 +62,7 @@ if(LUMN_BUILD_PLUGIN)
         Resources/fonts/Inter-ExtraBold.otf
         Resources/fonts/InterDisplay-Black.otf)
 
-    foreach(target LUMN LUMNInstrument)
+    foreach(target LUMN)
         target_sources(${target} PRIVATE
             ${LUMN_DSP_SOURCES}
             Source/PluginProcessor.cpp
@@ -124,8 +100,7 @@ endif()
 if(LUMN_BUILD_TESTS)
     enable_testing()
     juce_add_console_app(LumnDspTests PRODUCT_NAME "LumnDspTests")
-    # Tests/legacy holds LUMN 0.2.2's engine, so the tests can check that old sets still sound exactly the same.
-    target_sources(LumnDspTests PRIVATE Tests/DspTests.cpp Tests/legacy/Engine022.cpp ${LUMN_DSP_SOURCES})
+    target_sources(LumnDspTests PRIVATE Tests/DspTests.cpp ${LUMN_DSP_SOURCES})
     target_include_directories(LumnDspTests PRIVATE Source)
     target_compile_definitions(LumnDspTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
     target_link_libraries(LumnDspTests PRIVATE juce::juce_audio_basics juce::juce_dsp
@@ -150,13 +125,12 @@ if(LUMN_BUILD_TESTS)
         target_link_libraries(LumnStateTests PRIVATE LUMN juce::juce_recommended_config_flags)
         add_test(NAME LumnStateTests COMMAND LumnStateTests)
 
-        # The same state tests against the instrument build.
-        juce_add_console_app(LumnInstrumentTests PRODUCT_NAME "LumnInstrumentTests")
-        target_sources(LumnInstrumentTests PRIVATE Tests/StateTests.cpp)
-        target_include_directories(LumnInstrumentTests PRIVATE Source $<TARGET_PROPERTY:LUMNInstrument,INCLUDE_DIRECTORIES>)
-        target_compile_definitions(LumnInstrumentTests PRIVATE $<TARGET_PROPERTY:LUMNInstrument,COMPILE_DEFINITIONS>)
-        target_link_libraries(LumnInstrumentTests PRIVATE LUMNInstrument juce::juce_recommended_config_flags)
-        add_test(NAME LumnInstrumentTests COMMAND LumnInstrumentTests)
+        # Renders demos of factory presets to WAV, to listen before installing (not shipped).
+        juce_add_console_app(LumnRender PRODUCT_NAME "LumnRender")
+        target_sources(LumnRender PRIVATE Tests/Render.cpp)
+        target_include_directories(LumnRender PRIVATE Source $<TARGET_PROPERTY:LUMN,INCLUDE_DIRECTORIES>)
+        target_compile_definitions(LumnRender PRIVATE $<TARGET_PROPERTY:LUMN,COMPILE_DEFINITIONS>)
+        target_link_libraries(LumnRender PRIVATE LUMN juce::juce_recommended_config_flags)
 
         # Opens LUMN in a window playing a sound through it, to look at the screen without a DAW.
         juce_add_console_app(LumnUiPreview PRODUCT_NAME "LumnUiPreview")

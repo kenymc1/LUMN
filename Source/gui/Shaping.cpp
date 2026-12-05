@@ -40,7 +40,7 @@ void EnvShape::update()
 {
     const float na = norm (proc, "attack"), nd = norm (proc, "decay"), ns = proc.getPlain ("sustain") / 100.0f, nr = norm (proc, "release");
     const float e = proc.getEngine().shownEnv.load();
-    const bool k = proc.keysOn();
+    const bool k = true;
     if (na != a || nd != d || ns != s || nr != r || k != keys || std::abs (e - env) > 0.01f)
     {
         a = na; d = nd; s = ns; r = nr; keys = k; env = e;
@@ -334,7 +334,9 @@ MacroPanel::MacroPanel (LumnAudioProcessor& p) : proc (p)
 
 void MacroPanel::resized()
 {
-    for (int i = 0; i < kNumMacros; ++i) knobs[(size_t) i]->setBounds (88 + i * 40, 6, 40, 76);
+    // two by two under the title
+    const int cw = (getWidth() - 20) / 2;
+    for (int i = 0; i < kNumMacros; ++i) knobs[(size_t) i]->setBounds (10 + (i % 2) * cw, 46 + (i / 2) * 64, cw, 62);
 }
 
 void MacroPanel::update()
@@ -363,55 +365,11 @@ void MacroPanel::update()
 void MacroPanel::paint (juce::Graphics& g)
 {
     text (g, 14.0f, 14.0f, "MACROS", col::ink, 10.0f, W::extraBold, -1, 2.0f);
-    text (g, 14.0f, 32.0f, "right-click", col::muted, 8.0f, W::regular);
-    text (g, 14.0f, 43.0f, "a knob to", col::muted, 8.0f, W::regular);
-    text (g, 14.0f, 54.0f, "add it here", col::muted, 8.0f, W::regular);
+    text (g, 14.0f, 30.0f, "right-click a knob to add it", col::muted, 7.5f, W::regular);
+    const int cw = (getWidth() - 20) / 2;
     for (int i = 0; i < kNumMacros; ++i)
         if (counts[(size_t) i] == 0)
-            text (g, 108.0f + (float) i * 40.0f, 80.0f, "empty", col::muted.withAlpha (0.7f), 6.5f, W::bold, 0, 0.4f);
-}
-
-// ============================================================================ SoundsPanel
-SoundsPanel::SoundsPanel (LumnAudioProcessor& p, Display& d) : proc (p), display (d)
-{
-    for (int i = 0; i < kNumBuiltins; ++i)
-    {
-        auto* b = builtins.add (new juce::TextButton (juce::String (builtinName (i)).toUpperCase()));
-        styleChip (*b, 9.0f);
-        b->setTooltip (juce::String (builtinName (i)).toUpperCase() + ": " + builtinLine (i) + ". One of LUMN's built-in sounds, pitched on C.");
-        b->onClick = [this, i] { proc.selectBuiltin (i); };
-        addAndMakeVisible (b);
-    }
-    styleChip (fileBtn, 8.5f);
-    fileBtn.setTooltip ("YOUR OWN FILE: play a WAV, AIFF, FLAC or MP3 of your own. You can also drop one onto the cloud.");
-    fileBtn.onClick = [this] { display.chooseFile(); };
-    addAndMakeVisible (fileBtn);
-}
-
-void SoundsPanel::resized()
-{
-    for (int i = 0; i < builtins.size(); ++i) builtins[i]->setBounds (14 + (i % 2) * 64, 40 + (i / 2) * 30, 60, 26);
-    fileBtn.setBounds (14, 136, 124, 24);
-}
-
-void SoundsPanel::update()
-{
-    const int b = proc.getBuiltin();
-    const auto n = b < 0 ? proc.getSampleName() : juce::String();
-    if (b == shown && n == shownName) return;
-    shown = b; shownName = n;
-    for (int i = 0; i < builtins.size(); ++i) builtins[i]->setToggleState (i == b, juce::dontSendNotification);
-    fileBtn.setToggleState (b < 0 && n.isNotEmpty(), juce::dontSendNotification);
-    repaint();
-}
-
-void SoundsPanel::paint (juce::Graphics& g)
-{
-    text (g, 14.0f, 14.0f, "SOUNDS", col::ink, 10.0f, W::extraBold, -1, 2.0f);
-    const auto line = shown >= 0 ? juce::String (builtinLine (shown)) : (shownName.isNotEmpty() ? shownName : juce::String ("no sound loaded"));
-    g.setColour (col::muted);
-    g.setFont (LnF::inter (W::regular, 8.5f));
-    g.drawFittedText (line, juce::Rectangle<int> (14, 166, getWidth() - 28, 30), juce::Justification::topLeft, 2, 0.8f);
+            text (g, 10.0f + (float) ((i % 2) * cw) + (float) cw * 0.5f, 104.0f + (float) ((i / 2) * 64), "empty", col::muted.withAlpha (0.7f), 6.5f, W::bold, 0, 0.4f);
 }
 
 // ============================================================================ KeyboardPanel

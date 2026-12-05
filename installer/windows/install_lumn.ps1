@@ -38,25 +38,21 @@ if ($LASTEXITCODE -ne 0) { Fail "the build setup failed (see the messages above)
 if ($LASTEXITCODE -ne 0) { Fail "the build failed (see the messages above)." }
 
 $art = Join-Path $root "build-win\LUMN_artefacts\Release"
-$iart = Join-Path $root "build-win\LUMNInstrument_artefacts\Release"
 Step "Installing"
 $vst3Dir = Join-Path ${env:CommonProgramFiles} "VST3"
 $appDir  = Join-Path $env:ProgramFiles "McEastlandAudio\LUMN"
 New-Item -ItemType Directory -Force -Path $vst3Dir, $appDir | Out-Null
 Remove-Item -Recurse -Force (Join-Path $vst3Dir "LUMN.vst3") -ErrorAction SilentlyContinue
 Copy-Item -Recurse (Join-Path $art "VST3\LUMN.vst3") $vst3Dir
-Remove-Item -Recurse -Force (Join-Path $vst3Dir "LUMN Instrument.vst3") -ErrorAction SilentlyContinue
-Copy-Item -Recurse (Join-Path $iart "VST3\LUMN Instrument.vst3") $vst3Dir
 Copy-Item -Force (Join-Path $art "Standalone\LUMN.exe") $appDir
 
 Write-Host @"
 
 LUMN is installed:
   VST3: $vst3Dir\LUMN.vst3
-  Instrument: $vst3Dir\LUMN Instrument.vst3
   App:  $appDir\LUMN.exe
 
 In Ableton Live: Options > Preferences > Plug-Ins > turn on "Use VST3 Plug-in System Folders", then click Rescan.
-LUMN appears under Plug-Ins > VST3 > McEastlandAudio. Put LUMN Instrument on a MIDI track to play it from your keys.
+LUMN appears under Plug-Ins > VST3 > McEastlandAudio. Put it on a MIDI track and play it from your keys.
 "@ -ForegroundColor Green
 Read-Host "`nPress Enter to close"

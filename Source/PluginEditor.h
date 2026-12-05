@@ -9,7 +9,8 @@
 #include "gui/Shaping.h"
 #include "gui/DragOut.h"
 
-/** LUMN's window. Everything sits on a 1000 x 880 board (976 with the keyboard open) that scales with the window. */
+/** LUMN's window. Everything sits on a 1000-wide board that scales with the window:
+    806 high in SIMPLE, 922 in FULL, and 96 more with the keyboard open. */
 class LumnAudioProcessorEditor final : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
@@ -18,13 +19,15 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    static constexpr int designW = 1000, designH = 880, keyboardH = 96;
-    int boardH() const { return designH + (proc.getKeyboardOpen() ? keyboardH : 0); }
+    static constexpr int designW = 1000, simpleH = 806, fullH = 922, keyboardH = 96;
+    int pageH() const { return page == 0 ? simpleH : fullH; }
+    int boardH() const { return pageH() + (proc.getKeyboardOpen() ? keyboardH : 0); }
 
     /** For the preview tool. */
     void setView (int v) { display.setView (v); }
     void setMotionTab (int t) { motion.setTab (t); }
     void setKeyboardOpen (bool b);
+    void setPage (int p);
 
 private:
     class Board final : public juce::Component
@@ -51,49 +54,68 @@ private:
     void timerCallback() override;
     juce::String hoverText() const;
     void fitWindow (bool keepWidth);
+    void layout();
+    int fxTop() const { return page == 0 ? 584 : 682; }
 
     LumnAudioProcessor& proc;
     lumn::ui::LumnLookAndFeel lnf;
     Board board { *this };
-    lumn::ui::ChoiceChips source;
-    lumn::ui::Knob input, output;
+    int page = 0;
+
+    // header
+    lumn::ui::ChoiceChips engine;
+    lumn::ui::Knob voices, output;
     lumn::ui::PresetBar presetBar;
     lumn::ui::Display display;
-    // GRAIN
-    lumn::ui::Knob size, density, spray, position;
-    lumn::ui::ChoiceChips shape, scan;
-    // PITCH
-    lumn::ui::Knob pitch, drift, reverse;
-    std::array<std::unique_ptr<lumn::ui::ParamToggle>, lumn::kNumLayers> layers;
-    lumn::ui::ChoiceBox snap;
-    lumn::ui::ParamToggle keys;
-    // FREEZE and MASTER
-    lumn::ui::FreezePad freeze;
-    lumn::ui::Knob mix, tone, bloom, width;
-    lumn::ui::MoodRow moods;
-    // PLAY, ENVELOPE, FILTER, MOTION and MACROS (0.3)
-    lumn::ui::ChoiceChips playMode;
-    lumn::ui::Knob speed, loopLen;
+    juce::TextButton simpleBtn { "SIMPLE" }, fullBtn { "FULL" };
+    lumn::ui::SoundChips sounds;
+
+    // SIMPLE
+    lumn::ui::SimplePanel simple;
+    lumn::ui::Knob sAttack, sRelease, sGlide;
+    lumn::ui::ChoiceChips sKeys;
+
+    // FULL: SOUND
+    lumn::ui::SoundBox soundBox;
+    juce::TextButton ownFile { "YOUR OWN FILE..." };
+    lumn::ui::RootPicker root;
+    // TONE and PAD
+    lumn::ui::Knob position, scan, formant, grain, padSpeed, padSize, padJitter, layersAmt;
+    lumn::ui::ChoiceChips scanRate;
+    std::array<std::unique_ptr<lumn::ui::ParamToggle>, lumn::kNumOctaves> octaves;
+    // VOICES
+    lumn::ui::Knob unison, detune, drift, glide;
+    lumn::ui::ChoiceChips keysMode;
+    // GRIT
+    lumn::ui::Knob fm, chaos, noise;
+    lumn::ui::ChoiceChips fmRatio;
+    // ENVELOPE
     lumn::ui::EnvShape envShape;
     lumn::ui::Knob attack, decay, sustain, release;
     lumn::ui::ParamToggle mpe;
     lumn::ui::ChoiceBox bendRange;
+    // FILTER
     lumn::ui::ChoiceChips filterType;
-    lumn::ui::Knob cutoff, resonance;
+    lumn::ui::Knob fCutoff, fRes, fEnv;
     lumn::ui::MotionPanel motion;
     lumn::ui::MacroPanel macros;
+
+    // FX, the same in both views
+    std::array<std::unique_ptr<lumn::ui::Knob>, 8> fx;
+    lumn::ui::ChoiceBox delayTime;
+    juce::TextButton learnBtn { "MIDI LEARN" };
+
     lumn::ui::DragOut dragOut;
     juce::TextButton keyboardBtn { "KEYBOARD" };
     lumn::ui::KeyboardPanel keyboard;
-    std::unique_ptr<lumn::ui::SoundsPanel> sounds;   // the instrument only
     LearnOverlay overlay { *this };
     lumn::ui::LogoHotspot logoHotspot;
     lumn::ui::AboutSplash about;
 
+    std::vector<juce::Component*> simpleOnly, fullOnly, toneOnly, padOnly;
     juce::String info, tempoText;
-    bool tempoSync = false, inSample = false, inKeys = true;   // inKeys starts true so the first tick dims the envelope
-    int shownMode = -1, shownFilter = -1;
-    float inLevel = 0.0f, outLevel = 0.0f;
+    bool tempoSync = false;
+    int shownEngine = -1, shownFilter = -1;
     bool learning = false;
     std::string learnTarget;
     juce::String shownMap;

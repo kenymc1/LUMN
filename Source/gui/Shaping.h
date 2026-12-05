@@ -93,23 +93,6 @@ private:
     int serial = -1;
 };
 
-/** The instrument's SOUNDS: the built-in sounds, or a file of your own. Sits where FREEZE sits in the effect. */
-class SoundsPanel final : public juce::Component
-{
-public:
-    SoundsPanel (LumnAudioProcessor& p, Display& d);
-    void paint (juce::Graphics&) override;
-    void resized() override;
-    void update();
-private:
-    LumnAudioProcessor& proc;
-    Display& display;
-    juce::OwnedArray<juce::TextButton> builtins;
-    juce::TextButton fileBtn { "YOUR OWN FILE..." };
-    int shown = -2;
-    juce::String shownName;
-};
-
 /** The drop-down keyboard: click or drag across it to play LUMN without a controller. */
 class KeyboardPanel final : public juce::Component
 {

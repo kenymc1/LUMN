@@ -5,24 +5,38 @@ namespace lumn::ui
 {
 namespace
 {
-float hash01 (float x)
+const juce::Rectangle<float> waveArea (14.0f, 36.0f, 940.0f, 92.0f);
+constexpr int kTrailFrames = 26;
+
+/** A chord name for the notes held, or the notes themselves. */
+juce::String chordName (std::vector<int> notes)
 {
-    const float s = std::sin (x * 12.9898f + 78.233f) * 43758.5453f;
-    return s - std::floor (s);
+    if (notes.empty()) return {};
+    std::sort (notes.begin(), notes.end());
+    notes.erase (std::unique (notes.begin(), notes.end()), notes.end());
+    if (notes.size() == 1) return juce::MidiMessage::getMidiNoteName (notes[0], true, true, 3);
+    int mask = 0;
+    for (int n : notes) mask |= 1 << ((n - notes[0]) % 12);
+    struct Q { int mask; const char* name; };
+    static const Q qs[] = { { 0x91, "" }, { 0x89, "m" }, { 0x491, "7" }, { 0x891, "maj7" }, { 0x489, "m7" }, { 0x85, "sus2" },
+                            { 0xA1, "sus4" }, { 0x49, "dim" }, { 0x111, "aug" }, { 0x81, "5" } };
+    // try each held note as the root
+    for (int r : notes)
+    {
+        int m = 0;
+        for (int n : notes) m |= 1 << (((n - r) % 12 + 12) % 12);
+        for (auto& q : qs)
+            if (m == q.mask) return juce::MidiMessage::getMidiNoteName (r, true, false, 3) + q.name;
+    }
+    juce::StringArray names;
+    for (int n : notes) names.add (juce::MidiMessage::getMidiNoteName (n, true, true, 3));
+    return names.joinIntoString (" ");
 }
-const juce::Rectangle<float> waveArea (14.0f, 36.0f, 940.0f, 118.0f);
 }
 
-Display::Display (LumnAudioProcessor& p)
-    : proc (p), stopBtn (p.apvts, "stop", "STOP"), followBtn (p.apvts, "follow", "FOLLOW")
+Display::Display (LumnAudioProcessor& p) : proc (p)
 {
-    for (auto* b : { &stopBtn, &followBtn })
-    {
-        styleChip (*b, 8.5f, false);
-        b->getProperties().set ("radius", 10.0);
-        addAndMakeVisible (b);
-    }
-    for (auto* b : { &cloudBtn, &specBtn, &loadBtn, &clearBtn })
+    for (auto* b : { &cloudBtn, &specBtn, &loadBtn })
     {
         styleChip (*b, 8.5f, false);
         b->getProperties().set ("radius", 10.0);
@@ -30,27 +44,20 @@ Display::Display (LumnAudioProcessor& p)
     }
     cloudBtn.onClick = [this] { setView (0); };
     specBtn.onClick = [this] { setView (1); };
-    loadBtn.onClick = [this] { showLoadMenu (false); };
-    clearBtn.onClick = [this] { clearSound(); };
-    clearBtn.setTooltip ("CLEAR: unloads the sound, so SAMPLE goes quiet until you load another. UNDO brings it back.");
-    cloudBtn.setTooltip ("CLOUD: the sound LUMN reads from, the window it reads, and every grain as a dot.");
+    loadBtn.onClick = [this] { chooseFile(); };
+    cloudBtn.setTooltip ("CLOUD: the sound LUMN reads, where it reads it, and every grain as a dot on its note.");
     specBtn.setTooltip ("SPECTRUM: what comes out of LUMN, low notes on the left, high on the right.");
-    loadBtn.setTooltip ("LOAD SOUND: pick one of LUMN's built-in sounds, or a WAV, AIFF, FLAC or MP3 of your own. You can also drop a file onto the cloud.");
-    followBtn.setVisible (! LumnAudioProcessor::isInstrument());
-    setTooltip ("GRAIN CLOUD: each dot is a grain. Higher dots are tuned higher, bigger dots last longer, hollow dots play backwards. Drop a sound file here to grain it, or right-click to load or clear one.");
+    loadBtn.setTooltip ("LOAD YOUR OWN: play a WAV, AIFF, FLAC or MP3 of your own. LUMN finds its note. You can also drop a file onto the cloud.");
+    setTooltip ("GRAIN CLOUD: the sound LUMN reads, and each grain as a dot. Every note you hold gets its own lane. "
+                "Drop a sound file here to play it, or right-click to pick a built-in sound.");
     setView (p.getView());
 }
 
 void Display::resized()
 {
-    // STOP and FOLLOW sit next to CLEAR and LOAD SOUND, or take their place in LIVE IN
-    const int x = sample ? 430 : 588;
-    stopBtn.setBounds (x, 9, 56, 20);
-    followBtn.setBounds (x + 60, 9, 62, 20);
-    clearBtn.setBounds (566, 9, 54, 20);
-    loadBtn.setBounds (624, 9, 90, 20);
-    cloudBtn.setBounds (720, 9, 64, 20);
-    specBtn.setBounds (790, 9, 84, 20);
+    loadBtn.setBounds (650, 9, 100, 20);
+    cloudBtn.setBounds (756, 9, 64, 20);
+    specBtn.setBounds (826, 9, 84, 20);
 }
 
 void Display::setView (int v)
@@ -62,48 +69,44 @@ void Display::setView (int v)
     repaint();
 }
 
-bool Display::sampleMode() const { return proc.inSampleMode(); }
-
 void Display::update()
 {
     if (proc.getView() != view) setView (proc.getView());
     auto& e = proc.getEngine();
-    if (const bool sm = sampleMode(); sm != sample) { sample = sm; resized(); }
-    loadBtn.setVisible (sample);
-    clearBtn.setVisible (sample && proc.hasSample());
-    frozen = proc.getPlain ("freeze") > 0.5f;
-    sampleName = proc.getSampleName();
-    stopped = proc.getPlain ("stop") > 0.5f;
-    running = e.running.load();
-    waitingForHost = e.heldByHost.load();
-    stopBtn.setButtonText (stopped ? "PLAY" : "STOP");
-    stopBtn.setTooltip (stopped ? "PLAY: starts the cloud again."
-                                : "STOP: fades the cloud and its tail out and keeps it quiet, sound still loaded. Press again to PLAY. Your dry sound still passes.");
-    keysText = {};
-    if (proc.keysOn())
-    {
-        juce::StringArray held;
-        for (auto& sn : e.shownNotes)
-            if (const int nn = sn.load(); nn >= 0) held.addIfNotAlreadyThere (juce::MidiMessage::getMidiNoteName (nn, true, true, 3));
-        keysText = held.isEmpty() ? juce::String ("KEYS  PLAY A NOTE") : "KEYS  " + held.joinIntoString (" ");
-    }
-    filled = e.filledSeconds.load();
-    centre = e.shownCentre.load();
-    spread = e.shownSpread.load();
+    sampleName = proc.hasSample() ? proc.getSampleName() : juce::String();
+    engineMode = proc.getEngineMode();
+    scan = proc.getPlain ("scan") / 100.0f;
     overviewSeconds = e.copyOverview (overview);
+    spread = e.shownSpread.load();
 
-    dots.clear();
+    // where it reads: the newest note's read, or POSITION with no notes
+    std::vector<int> held;
+    for (auto& sn : e.shownNotes) if (const int nn = sn.load(); nn >= 0) held.push_back (nn);
+    float readAt = -1.0f, loudest = 0.0f;
+    for (auto& sv : e.shownVoices)
+        if (sv.note.load() >= 0 && sv.level.load() > loudest) { loudest = sv.level.load(); readAt = sv.pos.load(); }
+    centre = readAt >= 0.0f ? readAt : e.shownPosition.load();
+    playingText = held.empty() ? juce::String() : "PLAYING  " + chordName (held);
+
+    // this frame's grains go on the front of the trail
+    std::vector<Dot> now;
     const int n = e.numShown.load();
     for (int i = 0; i < n; ++i)
     {
         const auto& s = e.shown[(size_t) i];
-        const float pos = s.pos.load();
-        const float semis = s.semis.load();
-        const float jitter = hash01 (pos * 977.0f + semis) * 2.0f - 1.0f;
-        const float y = 0.5f - juce::jlimit (-0.42f, 0.42f, semis / 60.0f + jitter * 0.22f);
-        const float r = juce::jlimit (2.0f, 9.0f, 2.0f + std::sqrt (s.size.load()) * 9.0f);
-        dots.push_back ({ pos, y, r, s.amp.load(), s.rev.load() });
+        now.push_back ({ s.pos.load(), 60 + juce::roundToInt (s.semis.load()), s.amp.load(), s.size.load() });
     }
+    trail.insert (trail.begin(), std::move (now));
+    if ((int) trail.size() > kTrailFrames) trail.resize ((size_t) kTrailFrames);
+
+    // one lane per note shown, highest at the top
+    std::vector<int> ln;
+    for (auto& f : trail) for (auto& d : f) ln.push_back (d.note);
+    for (int h : held) ln.push_back (h);
+    std::sort (ln.begin(), ln.end(), std::greater<int>());
+    ln.erase (std::unique (ln.begin(), ln.end()), ln.end());
+    if (ln.size() > 6) ln.resize (6);
+    lanes = ln;
 
     // the spectrum's feed
     int s1, n1, s2, n2;
@@ -155,42 +158,20 @@ void Display::paint (juce::Graphics& g)
         g.setGradientFill (col::opal (p.getBounds()));
         g.fillPath (p);
         juce::String line;
-        if (stopped) line = "stopped. Press PLAY to start it again";
-        else if (waitingForHost) line = "waiting for your DAW to play (FOLLOW is on)";
-        else if (view == 1) line = "what comes out of LUMN, low to high";
-        else if (sample) line = sampleName.isNotEmpty() ? sampleName + ", every grain shown live" : "pick a built-in sound, drop a file here, or press LOAD SOUND";
-        else line = "the last 8 seconds it heard, every grain shown live";
-        // keep it clear of the buttons on the right
-        const float x0 = p.getBounds().getRight() + 16.0f, room = (float) stopBtn.getX() - 12.0f - x0;
+        if (view == 1) line = "what comes out of LUMN, low to high";
+        else if (sampleName.isNotEmpty()) line = sampleName + ", every grain shown live";
+        else line = "pick a sound under SOUNDS, or drop a file here";
+        const float x0 = p.getBounds().getRight() + 16.0f, room = (float) loadBtn.getX() - 12.0f - x0;
         const auto lf = LnF::inter (W::regular, 8.5f);
         if (juce::GlyphArrangement::getStringWidth (lf, line) > room)
         {
             while (line.length() > 4 && juce::GlyphArrangement::getStringWidth (lf, line + "...") > room) line = line.dropLastCharacters (1);
             line = line.trimEnd() + "...";
         }
-        text (g, x0, 15.0f, line, stopped || waitingForHost ? col::lo : col::muted, 8.5f, stopped || waitingForHost ? W::bold : W::regular);
-        // a thin line between play controls and the sound controls
-        if (sample)
-        {
-            g.setColour (col::edge);
-            g.fillRect ((float) followBtn.getRight() + 7.0f, 12.0f, 1.0f, 14.0f);
-        }
+        text (g, x0, 15.0f, line, col::muted, 8.5f, W::regular);
     }
     if (view == 1) paintSpectrum (g, waveArea);
     else paintCloud (g, waveArea);
-
-    if ((stopped || waitingForHost) && ! running)
-    {
-        const juce::String msg = stopped ? "STOPPED" : "WAITING FOR YOUR DAW";
-        const auto f = LnF::inter (W::extraBold, 9.0f, 2.0f);
-        const float w = juce::GlyphArrangement::getStringWidth (f, msg) + 36.0f;
-        const juce::Rectangle<float> pill (waveArea.getCentreX() - w * 0.5f, waveArea.getCentreY() - 13.0f, w, 26.0f);
-        g.setColour (col::panel.withAlpha (0.92f));
-        g.fillRoundedRectangle (pill, 13.0f);
-        g.setColour (col::edge);
-        g.drawRoundedRectangle (pill, 13.0f, 1.0f);
-        text (g, pill.getCentreX(), pill.getY() + 7.5f, msg, col::lo, 9.0f, W::extraBold, 0, 2.0f);
-    }
 
     if (dragOver)
     {
@@ -198,7 +179,7 @@ void Display::paint (juce::Graphics& g)
         g.fillRoundedRectangle (r.reduced (4.0f), 8.0f);
         g.setColour (col::acc);
         g.drawRoundedRectangle (r.reduced (5.0f), 8.0f, 1.5f);
-        text (g, r.getCentreX(), r.getCentreY() - 8.0f, "Drop to grain this sound", col::lo, 13.0f, W::bold, 0);
+        text (g, r.getCentreX(), r.getCentreY() - 8.0f, "Drop to play this sound", col::lo, 13.0f, W::bold, 0);
     }
 }
 
@@ -206,16 +187,15 @@ void Display::paintCloud (juce::Graphics& g, juce::Rectangle<float> a)
 {
     const float midY = a.getCentreY();
     const int n = (int) overview.size();
-    const bool empty = sample ? sampleName.isEmpty() : filled < 0.05f;
-    if (n > 0 && ! empty)
+    if (n > 0 && sampleName.isNotEmpty())
     {
         juce::Path wave;
-        const float half = a.getHeight() * 0.46f;
+        const float half = a.getHeight() * 0.48f;
         wave.startNewSubPath (a.getX(), midY);
         for (int i = 0; i < n; ++i)
-            wave.lineTo (a.getX() + a.getWidth() * (float) i / (float) (n - 1), midY - half * std::pow (std::min (1.0f, overview[(size_t) i]), 0.6f));
+            wave.lineTo (a.getX() + a.getWidth() * (float) i / (float) (n - 1), midY - half * std::pow (std::min (1.0f, overview[(size_t) i] * 2.0f), 0.6f));
         for (int i = n - 1; i >= 0; --i)
-            wave.lineTo (a.getX() + a.getWidth() * (float) i / (float) (n - 1), midY + half * std::pow (std::min (1.0f, overview[(size_t) i]), 0.6f));
+            wave.lineTo (a.getX() + a.getWidth() * (float) i / (float) (n - 1), midY + half * std::pow (std::min (1.0f, overview[(size_t) i] * 2.0f), 0.6f));
         wave.closeSubPath();
         g.setColour (col::wave);
         g.fillPath (wave);
@@ -224,14 +204,13 @@ void Display::paintCloud (juce::Graphics& g, juce::Rectangle<float> a)
     {
         g.setColour (col::track);
         g.fillRect (a.getX(), midY - 0.5f, a.getWidth(), 1.0f);
-        text (g, a.getCentreX(), midY - 22.0f,
-              sample ? "Drop a sound file here, or press LOAD SOUND" : "Play something into LUMN and the cloud fills up",
-              col::muted, 11.0f, W::medium, 0);
+        text (g, a.getCentreX(), midY - 22.0f, "Pick a sound under SOUNDS, or drop a file here", col::muted, 11.0f, W::medium, 0);
+        return;
     }
 
-    // the read window
+    // the read window: thin in TONE, wider in PAD
     const float cx = a.getX() + a.getWidth() * centre;
-    const float hw = std::max (6.0f, a.getWidth() * spread);
+    const float hw = std::max (engineMode == kPad ? 10.0f : 12.0f, a.getWidth() * spread);
     auto win = juce::Rectangle<float> (cx - hw, a.getY() - 4.0f, hw * 2.0f, a.getHeight() + 8.0f).getIntersection (a.expanded (0.0f, 4.0f));
     g.setColour (col::acc.withAlpha (0.10f));
     g.fillRoundedRectangle (win, 6.0f);
@@ -241,50 +220,66 @@ void Display::paintCloud (juce::Graphics& g, juce::Rectangle<float> a)
     g.fillRect (cx - 0.75f, a.getY() - 4.0f, 1.5f, a.getHeight() + 8.0f);
     juce::Path mark; mark.addTriangle (cx - 5.0f, a.getY() - 6.0f, cx + 5.0f, a.getY() - 6.0f, cx, a.getY() + 1.0f);
     g.fillPath (mark);
-    if (win.getWidth() > 90.0f)
+    if (engineMode == kTone && scan > 0.01f && cx < a.getRight() - 120.0f)
     {
-        text (g, win.getX() + 6.0f, win.getBottom() - 13.0f, "SPRAY", col::lo, 7.0f, W::bold, -1, 1.4f);
-        text (g, win.getRight() - 6.0f, win.getBottom() - 13.0f,
-              juce::String (juce::CharPointer_UTF8 ("\xc2\xb1")) + juce::String (proc.getPlain ("spray") / 1000.0f, 2) + " s", col::lo, 7.0f, W::bold, 1);
+        // SCAN moves the read along
+        const float len = 24.0f + 60.0f * scan;
+        g.drawArrow ({ cx + 8.0f, a.getY() + 6.0f, cx + 8.0f + len, a.getY() + 6.0f }, 1.2f, 7.0f, 6.0f);
+        text (g, cx + 14.0f + len, a.getY() + 1.5f, "SCAN", col::lo, 7.0f, W::bold, -1, 1.6f);
     }
+    else if (engineMode == kPad && win.getWidth() > 60.0f)
+        text (g, win.getCentreX(), win.getBottom() - 12.0f, "PAD", col::lo, 7.0f, W::bold, 0, 1.6f);
 
-    // the grains
-    for (const auto& d : dots)
+    // one lane per note: the newest grains bold, older ones trailing off
+    const float laneGap = lanes.size() > 1 ? std::min (22.0f, (a.getHeight() - 20.0f) / (float) (lanes.size() - 1)) : 0.0f;
+    const float top = midY - laneGap * (float) (lanes.size() > 0 ? lanes.size() - 1 : 0) * 0.5f;
+    auto laneOf = [&] (int note) -> int
     {
-        const float x = a.getX() + a.getWidth() * d.x, y = a.getY() + a.getHeight() * d.y;
-        const auto c = col::opalAt (d.y < 0.5f ? (0.5f - d.y) * 2.0f * 0.5f : 0.5f + (d.y - 0.5f) * 2.0f * 0.5f)
-                           .withAlpha (0.35f + 0.6f * d.a);
-        const float rr = d.r * (0.6f + 0.4f * d.a);
-        if (d.rev)
+        for (size_t i = 0; i < lanes.size(); ++i) if (lanes[i] == note) return (int) i;
+        return -1;
+    };
+    auto laneColour = [&] (int lane)
+    {
+        // highest blue, lowest pink, as the opal runs
+        const float t = lanes.size() > 1 ? 1.0f - (float) lane / (float) (lanes.size() - 1) : 0.5f;
+        return col::opalAt (t);
+    };
+    for (int f = (int) trail.size() - 1; f >= 0; --f)
+    {
+        const float age = (float) f / (float) kTrailFrames;
+        for (const auto& d : trail[(size_t) f])
         {
-            g.setColour (c);
-            g.drawEllipse (x - rr, y - rr, rr * 2.0f, rr * 2.0f, 1.4f);
-        }
-        else
-        {
-            g.setColour (c);
+            const int lane = laneOf (d.note);
+            if (lane < 0) continue;
+            const float x = a.getX() + a.getWidth() * juce::jlimit (0.0f, 1.0f, d.x);
+            const float y = top + laneGap * (float) lane;
+            const float rr = juce::jlimit (1.5f, 6.0f, 2.0f + std::sqrt (d.size) * 10.0f) * (1.0f - age * 0.6f);
+            g.setColour (laneColour (lane).withAlpha ((0.25f + 0.7f * d.a) * (1.0f - age)));
             g.fillEllipse (x - rr, y - rr, rr * 2.0f, rr * 2.0f);
         }
     }
+    // each lane's note on the right
+    for (size_t i = 0; i < lanes.size(); ++i)
+    {
+        const float y = top + laneGap * (float) i;
+        const auto nn = juce::MidiMessage::getMidiNoteName (lanes[i], true, true, 3);
+        const juce::Rectangle<float> tag (a.getRight() - 26.0f, y - 7.0f, 24.0f, 14.0f);
+        g.setColour (col::panel.withAlpha (0.9f));
+        g.fillRoundedRectangle (tag, 5.0f);
+        text (g, tag.getCentreX(), tag.getY() + 3.0f, nn, col::lo, 7.0f, W::bold, 0, 0.4f);
+    }
 
-    // badges
-    const juce::Rectangle<float> badge (a.getX(), a.getBottom() - 4.0f, 0.0f, 18.0f);
-    juce::String b;
-    if (frozen) b = "FROZEN  " + juce::String (sample ? overviewSeconds : std::min (filled, 8.0f), 1) + " s";
-    else if (keysText.isNotEmpty()) b = keysText;
-    else if (sample) b = sampleName.isNotEmpty() ? "SAMPLE  " + juce::String (overviewSeconds, 1) + " s" : juce::String();
-    else b = "LISTENING";
-    if (b.isNotEmpty())
+    // what is playing, bottom left, and the drop hint, bottom right
+    if (playingText.isNotEmpty())
     {
         const auto f = LnF::inter (W::bold, 7.5f, 1.6f);
-        const float w = juce::GlyphArrangement::getStringWidth (f, b) + 22.0f;
-        auto br = badge.withWidth (w);
-        const bool lit = frozen || keysText.isNotEmpty();
-        g.setColour (lit ? col::soft : col::bg);
-        g.fillRoundedRectangle (br, 9.0f);
-        text (g, br.getCentreX(), br.getY() + 4.5f, b, lit ? col::lo : col::muted, 7.5f, W::bold, 0, 1.6f);
+        const float w = juce::GlyphArrangement::getStringWidth (f, playingText) + 24.0f;
+        const juce::Rectangle<float> br (a.getX(), a.getBottom() - 4.0f, w, 16.0f);
+        g.setColour (col::soft);
+        g.fillRoundedRectangle (br, 8.0f);
+        text (g, br.getCentreX(), br.getY() + 3.5f, playingText, col::lo, 7.5f, W::bold, 0, 1.6f);
     }
-    text (g, a.getRight(), a.getBottom() + 1.0f, "hollow = backwards grain", col::muted, 7.5f, W::regular, 1);
+    text (g, a.getRight(), a.getBottom() + 1.0f, "drop any WAV, AIFF or MP3 here to play it", col::muted, 7.5f, W::regular, 1);
 }
 
 void Display::paintSpectrum (juce::Graphics& g, juce::Rectangle<float> a)
@@ -345,48 +340,28 @@ void Display::filesDropped (const juce::StringArray& files, int, int)
 void Display::mouseUp (const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu()) return;
-    if (sample && sampleName.isEmpty() && view == 0 && waveArea.contains (e.position)) showLoadMenu (true);
+    if (sampleName.isEmpty() && view == 0 && waveArea.contains (e.position)) chooseFile();
 }
 
 void Display::mouseDown (const juce::MouseEvent& e)
 {
     if (! e.mods.isPopupMenu()) return;
     juce::PopupMenu m;
-    m.addItem (1, "Load sound...");
-    juce::PopupMenu built;
-    for (int i = 0; i < kNumBuiltins; ++i) built.addItem (100 + i, juce::String (builtinName (i)) + "   " + builtinLine (i), true, proc.getBuiltin() == i);
-    m.addSubMenu ("Built-in sounds", built);
-    m.addItem (2, "Clear sound", proc.hasSample());
+    for (int g = 0; g < kNumGroups; ++g)
+    {
+        juce::PopupMenu sub;
+        for (int b = g * kBuiltinsPerGroup; b < (g + 1) * kBuiltinsPerGroup; ++b)
+            sub.addItem (100 + b, juce::String (builtinName (b)) + "   " + builtinLine (b), true, proc.getBuiltin() == b);
+        m.addSubMenu (groupName (g), sub);
+    }
+    m.addSeparator();
+    m.addItem (1, "Your own sound file...");
     juce::Component::SafePointer<Display> safe (this);
     m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe] (int r)
     {
         if (safe == nullptr) return;
         if (r == 1) safe->chooseFile();
-        if (r == 2) safe->clearSound();
         if (r >= 100 && r < 100 + kNumBuiltins) safe->proc.selectBuiltin (r - 100);
-    });
-}
-
-void Display::clearSound()
-{
-    proc.clearSample();
-    update();
-}
-
-void Display::showLoadMenu (bool atMouse)
-{
-    juce::PopupMenu m;
-    m.addSectionHeader ("BUILT-IN SOUNDS");
-    for (int i = 0; i < kNumBuiltins; ++i) m.addItem (100 + i, juce::String (builtinName (i)) + "   " + builtinLine (i), true, proc.getBuiltin() == i);
-    m.addSeparator();
-    m.addItem (1, "Your own sound file...");
-    juce::Component::SafePointer<Display> safe (this);
-    auto opts = atMouse ? juce::PopupMenu::Options().withMousePosition() : juce::PopupMenu::Options().withTargetComponent (&loadBtn);
-    m.showMenuAsync (opts, [safe] (int r)
-    {
-        if (safe == nullptr) return;
-        if (r == 1) safe->chooseFile();
-        else if (r >= 100 && r < 100 + kNumBuiltins) safe->proc.selectBuiltin (r - 100);
     });
 }
 

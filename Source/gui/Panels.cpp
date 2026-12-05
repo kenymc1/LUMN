@@ -1,311 +1,284 @@
 #include "Panels.h"
+#include "Display.h"
 #include "../PluginProcessor.h"
 
 namespace lumn::ui
 {
-namespace
+juce::Colour simpleColour (int knob)
 {
-const juce::Point<float> padCentre (76.0f, 98.0f);
-constexpr float padR = 46.0f;
+    static const juce::Colour c[] = { { 240, 104, 150 }, { 40, 168, 150 }, { 96, 112, 232 }, { 240, 120, 72 }, { 60, 150, 230 } };
+    return c[juce::jlimit (0, kNumSimple - 1, knob)];
 }
 
-// ============================================================================ FreezePad
-FreezePad::FreezePad (LumnAudioProcessor& p) : proc (p)
+juce::Colour groupColour (int group)
 {
-    attach = std::make_unique<juce::ParameterAttachment> (*p.apvts.getParameter ("freeze"), [this] (float v) { on = v > 0.5f; repaint(); });
-    attach->sendInitialUpdate();
-    setTooltip (def ("freeze").tip + " With LATCH off, it holds only while you press.");
-    setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    styleChip (latch, 9.0f, false);
-    latch.setClickingTogglesState (false);
-    latch.setTooltip ("LATCH: on, a tap on HOLD freezes and the next tap lets go. Off, HOLD freezes only while you press it.");
-    latch.onClick = [this] { proc.setLatch (! proc.getLatch()); update(); };
-    addAndMakeVisible (latch);
-    markLearnable (*this, "freeze");
+    static const juce::Colour c[] = { { 118, 132, 236 }, { 92, 196, 180 }, { 244, 140, 92 }, { 228, 84, 108 }, { 240, 120, 170 }, { 240, 172, 60 } };
+    return c[juce::jlimit (0, kNumGroups - 1, group)];
+}
+
+namespace
+{
+    juce::String noteName (float n) { return juce::MidiMessage::getMidiNoteName (juce::roundToInt (n), true, true, 3); }
+}
+
+// ============================================================================ SimpleKnob
+SimpleKnob::SimpleKnob (LumnAudioProcessor& p, int k) : proc (p), index (k), knob (p.apvts, simpleId (k), {})
+{
+    knob.showTitle = false;
+    knob.valueSize = 13.0f; knob.valueH = 22; knob.brightValue = true;
+    knob.format = [] (float v)
+    {
+        const int i = juce::roundToInt (v);
+        return i == 0 ? juce::String ("as set") : (i > 0 ? "+" : "") + juce::String (i) + "%";
+    };
+    knob.slider.getProperties().set ("arc", (juce::int64) simpleColour (k).getARGB());
+    knob.slider.setMouseDragSensitivity (300);
+    addAndMakeVisible (knob);
     update();
 }
 
-void FreezePad::resized() { latch.setBounds (26, 186, 100, 18); }
+void SimpleKnob::resized() { knob.setBounds (14, 48, getWidth() - 28, 128); }
 
-bool FreezePad::hitTest (int x, int y)
+void SimpleKnob::update()
 {
-    return latch.getBounds().contains (x, y) || padCentre.getDistanceFrom ({ (float) x, (float) y }) < padR + 6.0f;
+    const int e = proc.getEngineMode();
+    if (e == shownEngine) return;
+    shownEngine = e;
+    drives.clear();
+    for (auto& r : simpleRoutes (index, e)) drives.add (r.label);
+    const auto tip = juce::String (simpleTitle (index, e)) + ": " + simpleLine (index, e) + ". Turns " + drives.joinIntoString (", ")
+                     + " together, from where they are set. Left takes them down, right takes them up. Double-click to go back to the middle.";
+    knob.setTooltip (tip);
+    knob.slider.setTooltip (tip);
+    repaint();
 }
 
-void FreezePad::set (bool v)
+void SimpleKnob::paint (juce::Graphics& g)
 {
-    // a touch the host can record: it stays open while HOLD is on, so the whole hold is written as automation
-    proc.touchParam ("freeze", v ? 1.0f : 0.0f);
-}
+    const float cx = (float) getWidth() * 0.5f;
+    const auto c = simpleColour (index);
+    const int e = shownEngine < 0 ? 0 : shownEngine;
+    text (g, cx, 8.0f, simpleTitle (index, e), c, 16.0f, W::extraBold, 0, 0.6f);
+    text (g, cx, 30.0f, simpleLine (index, e), col::muted, 8.5f, W::regular, 0);
+    text (g, cx, 186.0f, "DRIVES", col::muted, 7.0f, W::bold, 0, 2.2f);
 
-void FreezePad::mouseDown (const juce::MouseEvent& e)
-{
-    if (isMenuClick (e)) { showMidiMenu (*this, "freeze"); return; }
-    if (proc.getLatch()) set (! on);
-    else { holding = true; set (true); }
-}
-
-void FreezePad::mouseUp (const juce::MouseEvent&)
-{
-    if (holding) { holding = false; set (false); }
-}
-
-void FreezePad::update()
-{
-    const bool l = proc.getLatch();
-    if (l != shownLatch || latch.getToggleState() != l)
+    // the controls this knob moves, as small outlined chips: two on the first line, one under them
+    const auto f = LnF::inter (W::bold, 7.0f, 0.8f);
+    auto chip = [&] (const juce::String& s, float x, float y, bool centre)
     {
-        shownLatch = l;
-        latch.setToggleState (l, juce::dontSendNotification);
+        const float w = juce::GlyphArrangement::getStringWidth (f, s) + 20.0f;
+        const float left = centre ? x - w * 0.5f : x;
+        const juce::Rectangle<float> r (left, y, w, 15.0f);
+        g.setColour (juce::Colours::white);
+        g.fillRoundedRectangle (r, 7.5f);
+        g.setColour (c.withAlpha (0.7f));
+        g.drawRoundedRectangle (r.reduced (0.5f), 7.5f, 1.0f);
+        g.fillEllipse (r.getX() + 6.0f, r.getCentreY() - 2.0f, 4.0f, 4.0f);
+        text (g, r.getX() + 13.0f, r.getY() + 3.5f, s, col::ink, 7.0f, W::bold, -1, 0.8f);
+        return w;
+    };
+    if (drives.size() >= 2)
+    {
+        const float w0 = juce::GlyphArrangement::getStringWidth (f, drives[0]) + 20.0f;
+        const float w1 = juce::GlyphArrangement::getStringWidth (f, drives[1]) + 20.0f;
+        const float x0 = cx - (w0 + w1 + 4.0f) * 0.5f;
+        chip (drives[0], x0, 202.0f, false);
+        chip (drives[1], x0 + w0 + 4.0f, 202.0f, false);
+    }
+    if (drives.size() >= 3) chip (drives[2], cx, 221.0f, true);
+}
+
+// ============================================================================ SimplePanel
+SimplePanel::SimplePanel (LumnAudioProcessor& p)
+{
+    for (int k = 0; k < kNumSimple; ++k)
+    {
+        knobs[(size_t) k] = std::make_unique<SimpleKnob> (p, k);
+        addAndMakeVisible (*knobs[(size_t) k]);
     }
 }
 
-void FreezePad::paint (juce::Graphics& g)
+void SimplePanel::resized()
 {
-    const auto c = padCentre;
-    // soft rings around the pad
-    for (int i = 3; i >= 1; --i)
-    {
-        const float rr = padR + (float) i * 4.0f;
-        g.setColour ((on ? col::acc : col::muted).withAlpha (on ? 0.07f : 0.035f));
-        g.fillEllipse (c.x - rr, c.y - rr, rr * 2.0f, rr * 2.0f);
-    }
-    const auto disc = juce::Rectangle<float> (c.x - padR, c.y - padR, padR * 2.0f, padR * 2.0f);
-    if (on)
-    {
-        juce::ColourGradient gr (col::pink, c.x, disc.getY(), col::blue, c.x, disc.getBottom(), false);
-        gr.addColour (0.5, col::teal);
-        g.setGradientFill (gr);
-    }
-    else
-    {
-        juce::ColourGradient gr (juce::Colours::white, c.x, disc.getY(), juce::Colour (234, 236, 246), c.x, disc.getBottom(), false);
-        g.setGradientFill (gr);
-    }
-    g.fillEllipse (disc);
-    g.setColour (on ? juce::Colours::white.withAlpha (0.6f) : (isMouseOver() ? col::hi : col::edge));
-    g.drawEllipse (disc.reduced (0.5f), 1.2f);
-
-    // a snowflake-like star
-    const auto ink = on ? juce::Colours::white : col::lo;
-    juce::Path star;
-    for (int k = 0; k < 3; ++k)
-    {
-        const float a = juce::MathConstants<float>::pi * (float) k / 3.0f + juce::MathConstants<float>::halfPi;
-        star.startNewSubPath (c.x + std::cos (a) * 15.0f, c.y - 8.0f + std::sin (a) * 15.0f);
-        star.lineTo (c.x - std::cos (a) * 15.0f, c.y - 8.0f - std::sin (a) * 15.0f);
-    }
-    g.setColour (ink);
-    g.strokePath (star, juce::PathStrokeType (2.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    text (g, c.x, c.y + 14.0f, on ? "HOLDING" : "HOLD", ink, 9.5f, W::extraBold, 0, 2.4f);
-
-    g.setColour (col::muted);
-    g.setFont (LnF::inter (W::regular, 8.0f));
-    g.drawFittedText ("Catches what is playing\nand keeps it ringing.", juce::Rectangle<int> (0, 152, getWidth(), 28), juce::Justification::centred, 2);
+    const float w = (float) (getWidth() - 20) / kNumSimple;
+    for (int k = 0; k < kNumSimple; ++k)
+        knobs[(size_t) k]->setBounds (juce::roundToInt (10.0f + (float) k * w), 12, juce::roundToInt (w), getHeight() - 24);
 }
 
-// ============================================================================ MoodCard
-MoodCard::MoodCard (LumnAudioProcessor& p, int m) : proc (p), mood (m)
+void SimplePanel::update() { for (auto& k : knobs) k->update(); }
+
+void SimplePanel::paint (juce::Graphics& g)
 {
-    static const char* tips[] = {
-        "PAD: long, soft grains held in a warm space, with an octave underneath.",
-        "RISE: shorter grains that scan with your tempo and climb an octave. Press GO for the build.",
-        "ATMOS: wide, scattered grains, some backwards, drifting through a big space.",
-        "SHIMMER: octaves and fifths on top, bright and blooming." };
-    setTooltip (juce::String ("MOOD ") + tips[m] + " One tap sets the cloud, the rest of your settings stay.");
+    const float w = (float) (getWidth() - 20) / kNumSimple;
+    g.setColour (col::edge);
+    for (int k = 1; k < kNumSimple; ++k) g.fillRect (10.0f + (float) k * w, 20.0f, 1.0f, (float) getHeight() - 40.0f);
+}
+
+// ============================================================================ SoundChips
+SoundChips::SoundChips (LumnAudioProcessor& p, Display& d) : proc (p), display (d)
+{
+    for (int g = 0; g < kNumGroups; ++g)
+    {
+        auto* b = groups.add (new juce::TextButton (groupName (g)));
+        styleChip (*b, 9.0f);
+        b->getProperties().set ("radius", 12.0);
+        b->getProperties().set ("dot", (juce::int64) groupColour (g).getARGB());
+        b->getProperties().set ("solid", (juce::int64) groupColour (g).getARGB());
+        b->setTooltip (juce::String (groupName (g)) + ": LUMN's " + juce::String (groupName (g)).toLowerCase()
+                       + ". Pick a preset, or just one of its built-in sounds to keep your settings.");
+        b->onClick = [this, g] { showGroup (g); };
+        addAndMakeVisible (b);
+    }
+    styleChip (own, 9.0f);
+    own.getProperties().set ("radius", 12.0);
+    own.setTooltip ("YOUR OWN: play a WAV, AIFF, FLAC or MP3 of your own. LUMN finds its note for you. You can also drop a file onto the cloud.");
+    own.onClick = [this] { display.chooseFile(); };
+    addAndMakeVisible (own);
+}
+
+void SoundChips::resized()
+{
+    int x = 0;
+    for (auto* b : groups)
+    {
+        const int w = juce::String (b->getButtonText()).length() * 6 + 30;
+        b->setBounds (x, 0, w, getHeight());
+        x += w + 5;
+    }
+    own.setBounds (x + 4, 0, getWidth() - x - 4, getHeight());
+}
+
+void SoundChips::update()
+{
+    // the group lit is the one the preset (or the sound) comes from
+    int g = proc.getSoundGroup();
+    if (const int pi = proc.getPresetIndex(); pi >= 0)
+        if (const int pg = groupIndex (proc.getPresets()[(size_t) pi].category.toStdString()); pg >= 0) g = pg;
+    const bool o = proc.getBuiltin() < 0 && proc.hasSample();
+    if (g == shownGroup && o == shownOwn) return;
+    shownGroup = g; shownOwn = o;
+    for (int i = 0; i < groups.size(); ++i) groups[i]->setToggleState (! o && i == g, juce::dontSendNotification);
+    own.setToggleState (o, juce::dontSendNotification);
+}
+
+void SoundChips::showGroup (int g)
+{
+    juce::PopupMenu m;
+    m.addSectionHeader (juce::String (groupName (g)) + " PRESETS");
+    const auto& list = proc.getPresets();
+    const int current = proc.getPresetIndex();
+    for (int i = 0; i < (int) list.size(); ++i)
+        if (list[(size_t) i].factoryIndex >= 0 && list[(size_t) i].category == groupName (g))
+            m.addItem (1 + i, list[(size_t) i].name + "   " + list[(size_t) i].tag, true, i == current);
+    juce::PopupMenu yours;
+    for (int i = 0; i < (int) list.size(); ++i)
+        if (list[(size_t) i].factoryIndex < 0 && list[(size_t) i].tag.endsWith (groupName (g)))
+            yours.addItem (1 + i, list[(size_t) i].name, true, i == current);
+    if (yours.getNumItems() > 0) m.addSubMenu ("Your " + juce::String (groupName (g)).toLowerCase(), yours);
+    m.addSeparator();
+    m.addSectionHeader ("JUST THE SOUND (keeps your settings)");
+    for (int b = g * kBuiltinsPerGroup; b < (g + 1) * kBuiltinsPerGroup; ++b)
+        m.addItem (5000 + b, juce::String (builtinName (b)) + "   " + builtinLine (b), true, proc.getBuiltin() == b);
+    juce::Component::SafePointer<SoundChips> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (groups[g]), [safe] (int r)
+    {
+        if (safe == nullptr || r <= 0) return;
+        if (r >= 5000) safe->proc.selectBuiltin (r - 5000);
+        else safe->proc.loadPreset (r - 1);
+        safe->update();
+    });
+}
+
+// ============================================================================ SoundBox
+SoundBox::SoundBox (LumnAudioProcessor& p, Display& d) : proc (p), display (d)
+{
+    setTooltip ("SOUND: what the grains read. Pick any of LUMN's built-in sounds, or a file of your own. Your settings stay as they are.");
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }
 
-void MoodCard::mouseUp (const juce::MouseEvent& e)
+void SoundBox::update()
 {
-    if (contains (e.getPosition())) proc.applyMood (mood);
+    const int b = proc.getBuiltin();
+    const auto n = b >= 0 ? juce::String (builtinName (b)) : (proc.hasSample() ? proc.getSampleName() : juce::String ("No sound"));
+    const int g = b >= 0 ? builtinGroup (b) : -1;
+    if (n != shown || g != group) { shown = n; group = g; repaint(); }
 }
 
-void MoodCard::paint (juce::Graphics& g)
+void SoundBox::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat().reduced (0.5f);
-    if (active)
+    g.setColour (isMouseOver() ? col::soft.interpolatedWith (juce::Colours::white, 0.5f) : col::panel);
+    g.fillRoundedRectangle (r, 6.0f);
+    g.setColour (isMouseOver() ? col::hi : col::edge);
+    g.drawRoundedRectangle (r, 6.0f, 1.0f);
+    g.setColour (group >= 0 ? groupColour (group) : col::acc);
+    g.fillEllipse (r.getX() + 10.0f, r.getCentreY() - 3.0f, 6.0f, 6.0f);
+    g.setColour (col::ink);
+    g.setFont (LnF::inter (W::bold, 11.0f));
+    g.drawFittedText (shown, r.withTrimmedLeft (24.0f).withTrimmedRight (24.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+    text (g, r.getRight() - 12.0f, r.getCentreY() - 5.5f, "v", col::muted, 9.0f, W::bold, 0);
+}
+
+void SoundBox::mouseDown (const juce::MouseEvent&)
+{
+    juce::PopupMenu m;
+    for (int g = 0; g < kNumGroups; ++g)
     {
-        g.setColour (col::acc.withAlpha (0.14f));
-        g.fillRoundedRectangle (r.translated (0.0f, 2.0f).expanded (1.5f), 9.0f);
-        g.setGradientFill (col::opal (r));
-        g.fillRoundedRectangle (r, 8.0f);
+        juce::PopupMenu sub;
+        for (int b = g * kBuiltinsPerGroup; b < (g + 1) * kBuiltinsPerGroup; ++b)
+            sub.addItem (100 + b, juce::String (builtinName (b)) + "   " + builtinLine (b), true, proc.getBuiltin() == b);
+        m.addSubMenu (groupName (g), sub, true, nullptr, group == g);
     }
-    else
+    m.addSeparator();
+    m.addItem (1, "Your own sound file...");
+    juce::Component::SafePointer<SoundBox> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe] (int r)
     {
-        g.setColour (isMouseOver() ? col::soft.interpolatedWith (juce::Colours::white, 0.5f) : col::panel);
-        g.fillRoundedRectangle (r, 8.0f);
-        g.setColour (isMouseOver() ? col::hi : col::edge);
-        g.drawRoundedRectangle (r, 8.0f, 1.0f);
-    }
-    text (g, 10.0f, 14.0f, moodName (mood), active ? juce::Colours::white : col::ink, 12.0f, W::extraBold, -1, 2.0f);
-    g.setColour (active ? juce::Colours::white.withAlpha (0.9f) : col::muted);
-    g.setFont (LnF::inter (W::regular, 8.0f));
-    g.drawFittedText (moodLine (mood), juce::Rectangle<int> (10, 34, getWidth() - 16, 22), juce::Justification::topLeft, 2, 0.9f);
+        if (safe == nullptr) return;
+        if (r == 1) safe->display.chooseFile();
+        else if (r >= 100 && r < 100 + kNumBuiltins) safe->proc.selectBuiltin (r - 100);
+        safe->update();
+    });
 }
 
-// ============================================================================ GoButton
-GoButton::GoButton (LumnAudioProcessor& p) : proc (p)
+// ============================================================================ RootPicker
+RootPicker::RootPicker (LumnAudioProcessor& p) : proc (p)
 {
-    setTooltip (def ("rise_go").tip);
-    setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    markLearnable (*this, "rise_go");
-}
-
-GoButton::~GoButton() { stopTimer(); if (down || waitingToRelease) release(); }
-
-bool GoButton::hitTest (int x, int y)
-{
-    return getLocalBounds().toFloat().getCentre().getDistanceFrom ({ (float) x, (float) y }) < (float) getWidth() * 0.5f;
-}
-
-void GoButton::mouseDown (const juce::MouseEvent& e)
-{
-    if (isMenuClick (e)) { showMidiMenu (*this, "rise_go"); return; }
-    if (waitingToRelease) { stopTimer(); release(); }
-    // GO is a press: up while you hold it, so the engine sees one start (or one stop) per press
-    if (auto* prm = proc.apvts.getParameter ("rise_go"))
+    for (auto* b : { &autoBtn, &down, &up })
     {
-        prm->beginChangeGesture();
-        prm->setValueNotifyingHost (1.0f);
+        styleChip (*b, 8.5f);
+        addAndMakeVisible (b);
     }
-    down = true;
-    pressedAt = juce::Time::getMillisecondCounterHiRes();
-    repaint();
+    autoBtn.setClickingTogglesState (false);
+    autoBtn.setTooltip ("ROOT AUTO: LUMN listens to the sound and finds its note, so every key plays in tune.");
+    down.setTooltip ("ROOT: the sound is a semitone lower than LUMN thinks. Your notes go up to match.");
+    up.setTooltip ("ROOT: the sound is a semitone higher than LUMN thinks. Your notes go down to match.");
+    autoBtn.onClick = [this] { proc.setRootNote (-1.0f); update(); };
+    down.onClick = [this] { proc.setRootNote (proc.getRootNote() - 1.0f); update(); };
+    up.onClick = [this] { proc.setRootNote (proc.getRootNote() + 1.0f); update(); };
 }
 
-void GoButton::mouseUp (const juce::MouseEvent&)
+void RootPicker::resized()
 {
-    if (! down) return;
-    down = false;
-    // keep it pressed long enough for the audio to see it
-    const double held = juce::Time::getMillisecondCounterHiRes() - pressedAt;
-    if (held < 120.0) { waitingToRelease = true; startTimer (juce::jmax (10, (int) (120.0 - held))); }
-    else release();
-    repaint();
+    autoBtn.setBounds (0, 0, 64, getHeight());
+    down.setBounds (72, 0, 22, getHeight());
+    up.setBounds (getWidth() - 22, 0, 22, getHeight());
 }
 
-void GoButton::timerCallback() { stopTimer(); release(); }
-
-void GoButton::release()
+void RootPicker::update()
 {
-    waitingToRelease = false;
-    if (auto* prm = proc.apvts.getParameter ("rise_go"))
-    {
-        prm->setValueNotifyingHost (0.0f);
-        prm->endChangeGesture();
-    }
+    const auto s = noteName (proc.getRootNote()) + (proc.isRootAuto() ? "" : "*");
+    autoBtn.setToggleState (proc.isRootAuto(), juce::dontSendNotification);
+    if (s != shown) { shown = s; repaint(); }
 }
 
-void GoButton::update (int s, float pr)
+void RootPicker::paint (juce::Graphics& g)
 {
-    pulse = std::fmod (pulse + 0.06f, 1.0f);
-    if (s != state || std::abs (pr - progress) > 0.002f || s == 1) { state = s; progress = pr; repaint(); }
-}
-
-void GoButton::paint (juce::Graphics& g)
-{
-    auto r = getLocalBounds().toFloat().reduced (3.0f);
-    const auto c = r.getCentre();
-    if (state == 1)   // waiting for the bar
-    {
-        const float k = 0.5f + 0.5f * std::sin (pulse * juce::MathConstants<float>::twoPi);
-        g.setColour (col::acc.withAlpha (0.12f + 0.12f * k));
-        g.fillEllipse (r.expanded (3.0f));
-    }
-    g.setColour (col::acc.withAlpha (0.12f));
-    g.fillEllipse (r.translated (0.0f, 2.0f));
-    juce::ColourGradient gr (col::pink, r.getX(), r.getY(), col::blue, r.getRight(), r.getBottom(), false);
-    gr.addColour (0.5, col::teal);
-    g.setGradientFill (gr);
-    g.fillEllipse (r);
-    if (down || isMouseOver())
-    {
-        g.setColour (juce::Colours::white.withAlpha (down ? 0.25f : 0.12f));
-        g.fillEllipse (r);
-    }
-    if (state == 2)   // the rise's progress as a ring
-    {
-        juce::Path arc;
-        arc.addCentredArc (c.x, c.y, r.getWidth() * 0.5f - 3.0f, r.getWidth() * 0.5f - 3.0f, 0.0f, 0.0f,
-                           juce::MathConstants<float>::twoPi * std::max (0.01f, progress), true);
-        g.setColour (juce::Colours::white);
-        g.strokePath (arc, juce::PathStrokeType (2.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    }
-    const juce::String label = state == 0 ? "GO" : (state == 1 ? "READY" : "STOP");
-    text (g, c.x, c.y - (state == 0 ? 9.0f : 6.0f), label, juce::Colours::white, state == 0 ? 15.0f : 9.5f, W::extraBold, 0, state == 0 ? 1.0f : 1.6f);
-}
-
-// ============================================================================ RiseCurve
-void RiseCurve::update (int s, float pr)
-{
-    if (s != state || std::abs (pr - progress) > 0.002f) { state = s; progress = pr; repaint(); }
-}
-
-void RiseCurve::paint (juce::Graphics& g)
-{
-    const auto r = getLocalBounds().toFloat().reduced (2.0f, 3.0f).withTrimmedRight (34.0f);
-    auto at = [&r] (float t) { return juce::Point<float> (r.getX() + r.getWidth() * t, r.getBottom() - r.getHeight() * t * t); };
-    juce::Path p;
-    for (int i = 0; i <= 40; ++i)
-    {
-        const auto pt = at ((float) i / 40.0f);
-        if (i == 0) p.startNewSubPath (pt); else p.lineTo (pt);
-    }
-    juce::ColourGradient gr (col::hi, r.getX(), 0.0f, col::lo, r.getRight(), 0.0f, false);
-    g.setGradientFill (gr);
-    g.strokePath (p, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    text (g, r.getRight() + 4.0f, r.getY() - 2.0f, "DROP", col::lo, 7.5f, W::extraBold, -1, 1.6f);
-    if (state == 2)
-    {
-        const auto pt = at (progress);
-        g.setColour (col::lo);
-        g.fillEllipse (pt.x - 4.0f, pt.y - 4.0f, 8.0f, 8.0f);
-        g.setColour (juce::Colours::white);
-        g.fillEllipse (pt.x - 1.8f, pt.y - 1.8f, 3.6f, 3.6f);
-    }
-}
-
-// ============================================================================ MoodRow
-MoodRow::MoodRow (LumnAudioProcessor& p)
-    : proc (p), riseBars (p.apvts, "rise_bars"), go (p)
-{
-    for (int m = 0; m < kNumMoods; ++m)
-    {
-        cards[(size_t) m] = std::make_unique<MoodCard> (p, m);
-        addAndMakeVisible (*cards[(size_t) m]);
-    }
-    riseBars.gap = 4;
-    riseBars.setFontSize (9.0f);
-    addAndMakeVisible (riseBars);
-    addAndMakeVisible (curve);
-    addAndMakeVisible (go);
-}
-
-void MoodRow::resized()
-{
-    for (int m = 0; m < kNumMoods; ++m) cards[(size_t) m]->setBounds (118 + m * 104, 13, 98, 62);
-    riseBars.setBounds (552, 27, 84, 19);
-    curve.setBounds (550, 50, 88, 30);
-    go.setBounds (646, 16, 56, 56);
-}
-
-void MoodRow::update()
-{
-    const int active = proc.getActiveMood();
-    for (int m = 0; m < kNumMoods; ++m) cards[(size_t) m]->setActive (m == active);
-    auto& e = proc.getEngine();
-    const int s = e.riseState.load();
-    const float pr = e.riseProgress.load();
-    curve.update (s, pr);
-    go.update (s, pr);
-}
-
-void MoodRow::paint (juce::Graphics& g)
-{
-    panelTitle (g, 14.0f, 14.0f, "MOOD", "one tap sets it all");
+    const juce::Rectangle<float> r ((float) down.getRight() + 4.0f, 0.0f, (float) up.getX() - (float) down.getRight() - 8.0f, (float) getHeight());
+    g.setColour (col::panel);
+    g.fillRoundedRectangle (r, 5.0f);
     g.setColour (col::edge);
-    g.fillRect (542.0f, 12.0f, 1.0f, (float) getHeight() - 24.0f);
-    text (g, 552.0f, 13.0f, "RISE OVER BARS", col::muted, 7.0f, W::bold, -1, 1.6f);
+    g.drawRoundedRectangle (r.reduced (0.5f), 5.0f, 1.0f);
+    text (g, r.getCentreX(), r.getCentreY() - 6.0f, shown.trimCharactersAtEnd ("*"), col::ink, 10.0f, W::bold, 0);
 }
 } // namespace lumn::ui

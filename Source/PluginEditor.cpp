@@ -7,7 +7,7 @@ AboutInfo LumnAudioProcessorEditor::makeAboutInfo()
 {
     AboutInfo i;
     i.name = "LUMN";
-    i.tagline = "Granular texture engine";
+    i.tagline = "Granular instrument";
     i.version = JucePlugin_VersionString;
     i.drawLogo = [] (juce::Graphics& g, juce::Rectangle<float> box)
     {
@@ -18,62 +18,82 @@ AboutInfo LumnAudioProcessorEditor::makeAboutInfo()
         drawWordmark (g, box.getCentreX() - w * 0.5f, box.getY() + 6.0f);
     };
     i.tips = {
-        { "Knobs that follow the plugin.", "Many keyboards and controllers put a plugin's first eight controls on their knobs. In LUMN those are SIZE, DENSITY, SPRAY, POSITION, PITCH, TONE, BLOOM and MIX." },
-        { "MIDI learn.", "Press MIDI at the top, touch a control, then turn a knob, fader or button on your controller. Or right-click any control and pick MIDI Learn." },
-        { "Saved with your set.", "Your knobs come back when you open the set. Right-click a control to forget its knob, or right-click MIDI to forget them all." },
-        { "In Ableton Live.", "Set a MIDI track's MIDI To to LUMN's track and its Monitor to In, so the controller reaches LUMN." },
+        { "Knobs that follow the plugin.", "Many keyboards and controllers put a plugin's first eight controls on their knobs. In LUMN those are the eight FX knobs: CUTOFF, RESONANCE, DRIVE, CHORUS, DELAY, REVERB, SHIMMER and WIDTH." },
+        { "MIDI learn.", "Press MIDI LEARN, touch a control, then turn a knob, fader or button on your controller. Or right-click any control and pick MIDI Learn." },
+        { "Your own sounds.", "Drop a WAV, AIFF, FLAC or MP3 onto the cloud. LUMN finds its note, so every key plays in tune. If it guesses wrong, nudge ROOT in FULL." },
+        { "In Ableton Live.", "LUMN is an instrument: put it on a MIDI track and play." },
     };
     return i;
 }
 
+namespace
+{
+    void sizeKnob (Knob& k, float title, float value, int th, int vh)
+    {
+        k.titleSize = title; k.valueSize = value; k.titleH = th; k.valueH = vh; k.brightValue = true;
+    }
+    juce::String seconds (float v) { return v < 1.0f ? juce::String (juce::roundToInt (v * 1000.0f)) + " ms" : juce::String (v, v < 10.0f ? 1 : 0) + " s"; }
+    juce::String percent (float v) { return juce::String (juce::roundToInt (v)) + "%"; }
+    juce::String hz (float v) { return v < 1000.0f ? juce::String (juce::roundToInt (v)) + " Hz" : juce::String (v / 1000.0f, v < 10000.0f ? 2 : 1) + " kHz"; }
+}
+
 LumnAudioProcessorEditor::LumnAudioProcessorEditor (LumnAudioProcessor& p)
     : AudioProcessorEditor (&p), proc (p),
-      source (p.apvts, "source", { "LIVE IN", "SAMPLE" }),
-      input (p.apvts, "in_gain", "INPUT"), output (p.apvts, "out_gain", "OUTPUT"),
-      presetBar (p), display (p),
-      size (p.apvts, "grain_size", "SIZE"), density (p.apvts, "density", "DENSITY"),
-      spray (p.apvts, "spray", "SPRAY"), position (p.apvts, "position", "POSITION"),
-      shape (p.apvts, "shape"), scan (p.apvts, "scan"),
-      pitch (p.apvts, "pitch", "PITCH"), drift (p.apvts, "drift", "DRIFT"), reverse (p.apvts, "reverse", "REVERSE"),
-      snap (p.apvts, "snap"), keys (p.apvts, "keys", "KEYS"),
-      freeze (p),
-      mix (p.apvts, "mix", "MIX"), tone (p.apvts, "tone", "TONE"), bloom (p.apvts, "bloom", "BLOOM"), width (p.apvts, "width", "WIDTH"),
-      moods (p),
-      playMode (p.apvts, "play_mode"), speed (p.apvts, "speed", "SPEED"), loopLen (p.apvts, "loop_len", "LENGTH"),
+      engine (p.apvts, "engine", { "TONE", "PAD" }),
+      voices (p.apvts, "voices", "VOICES"), output (p.apvts, "out_gain", "OUTPUT"),
+      presetBar (p), display (p), sounds (p, display),
+      simple (p),
+      sAttack (p.apvts, "attack", "ATTACK"), sRelease (p.apvts, "release", "RELEASE"), sGlide (p.apvts, "glide", "GLIDE"),
+      sKeys (p.apvts, "keys_mode"),
+      soundBox (p, display), root (p),
+      position (p.apvts, "position", "POSITION"), scan (p.apvts, "scan", "SCAN"), formant (p.apvts, "formant", "FORMANT"),
+      grain (p.apvts, "grain", "GRAIN"), padSpeed (p.apvts, "pad_speed", "SPEED"), padSize (p.apvts, "pad_size", "SIZE"),
+      padJitter (p.apvts, "pad_jitter", "JITTER"), layersAmt (p.apvts, "layers", "LAYERS"),
+      scanRate (p.apvts, "scan_rate"),
+      unison (p.apvts, "unison", "UNISON"), detune (p.apvts, "detune", "DETUNE"), drift (p.apvts, "drift", "DRIFT"), glide (p.apvts, "glide", "GLIDE"),
+      keysMode (p.apvts, "keys_mode"),
+      fm (p.apvts, "fm", "FM"), chaos (p.apvts, "chaos", "CHAOS"), noise (p.apvts, "noise", "NOISE"),
+      fmRatio (p.apvts, "fm_ratio"),
       envShape (p),
-      attack (p.apvts, "attack", "ATTACK"), decay (p.apvts, "decay", "DECAY"), sustain (p.apvts, "sustain", "SUSTAIN"),
-      release (p.apvts, "release", "RELEASE"),
+      attack (p.apvts, "attack", "ATTACK"), decay (p.apvts, "decay", "DECAY"), sustain (p.apvts, "sustain", "SUSTAIN"), release (p.apvts, "release", "RELEASE"),
       mpe (p.apvts, "mpe", "MPE"), bendRange (p.apvts, "bend_range"),
-      filterType (p.apvts, "filter_type"), cutoff (p.apvts, "cutoff", "CUTOFF"), resonance (p.apvts, "resonance", "RESONANCE"),
-      motion (p), macros (p), dragOut (p), keyboard (p),
+      filterType (p.apvts, "filter_type"), fCutoff (p.apvts, "cutoff", "CUTOFF"), fRes (p.apvts, "resonance", "RES"), fEnv (p.apvts, "filter_env", "ENV"),
+      motion (p), macros (p),
+      delayTime (p.apvts, "delay_time"),
+      dragOut (p), keyboard (p),
       about (makeAboutInfo())
 {
     setLookAndFeel (&lnf);
     board.setLookAndFeel (&lnf);
     addAndMakeVisible (board);
+    page = p.getPage();
 
-    for (int i = 0; i < kNumLayers; ++i)
+    for (int i = 0; i < 8; ++i)
     {
-        layers[(size_t) i] = std::make_unique<ParamToggle> (p.apvts, layerId (i), layerLabel (i));
-        layers[(size_t) i]->getProperties().set ("fontSize", 10.0f);
-        board.addAndMakeVisible (*layers[(size_t) i]);
+        fx[(size_t) i] = std::make_unique<Knob> (p.apvts, fxRowId (i));
+        sizeKnob (*fx[(size_t) i], 8.0f, 10.0f, 15, 17);
     }
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &source, &input, &output, &presetBar, &display,
-                                                                         &size, &density, &spray, &position, &shape, &scan,
-                                                                         &pitch, &drift, &reverse, &snap, &keys, &freeze,
-                                                                         &mix, &tone, &bloom, &width, &moods,
-                                                                         &playMode, &speed, &loopLen, &envShape, &attack, &decay, &sustain, &release,
-                                                                         &mpe, &bendRange, &filterType, &cutoff, &resonance, &motion, &macros,
-                                                                         &dragOut, &keyboardBtn })
+    for (int i = 0; i < kNumOctaves; ++i)
+    {
+        octaves[(size_t) i] = std::make_unique<ParamToggle> (p.apvts, octaveId (i), octaveLabel (i));
+        octaves[(size_t) i]->getProperties().set ("fontSize", 8.5f);
+    }
+
+    simpleOnly = { &simple, &sAttack, &sRelease, &sGlide, &sKeys };
+    fullOnly = { &soundBox, &ownFile, &root, &position, &scan, &formant, &grain, &padSpeed, &padSize, &padJitter, &layersAmt, &scanRate,
+                 &unison, &detune, &drift, &glide, &keysMode, &fm, &chaos, &noise, &fmRatio,
+                 &envShape, &attack, &decay, &sustain, &release, &mpe, &bendRange, &filterType, &fCutoff, &fRes, &fEnv, &motion, &macros };
+    for (auto& o : octaves) fullOnly.push_back (o.get());
+    toneOnly = { &scan, &formant, &grain, &scanRate };
+    padOnly = { &padSpeed, &padSize, &padJitter };
+
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &engine, &voices, &output, &presetBar, &display, &simpleBtn, &fullBtn, &sounds,
+                                                                         &delayTime, &learnBtn, &dragOut, &keyboardBtn })
         board.addAndMakeVisible (c);
+    for (auto& k : fx) board.addAndMakeVisible (*k);
+    for (auto* c : simpleOnly) board.addChildComponent (c);
+    for (auto* c : fullOnly) board.addChildComponent (c);
     board.addChildComponent (keyboard);
-    if (LumnAudioProcessor::isInstrument())
-    {
-        // the instrument plays its own sound from your notes: no input, no source switch, no KEYS switch, no FREEZE
-        for (juce::Component* c : std::initializer_list<juce::Component*> { &source, &input, &keys, &freeze }) c->setVisible (false);
-        sounds = std::make_unique<SoundsPanel> (p, display);
-        board.addAndMakeVisible (*sounds);
-    }
     board.addAndMakeVisible (overlay);   // over everything but the About splash
     logoHotspot.setTooltip ("About LUMN: the version, and how to use LUMN with a MIDI controller.");
     logoHotspot.onClick = [this] { about.show(); };
@@ -81,105 +101,128 @@ LumnAudioProcessorEditor::LumnAudioProcessorEditor (LumnAudioProcessor& p)
     board.addChildComponent (about);
     seenLearn = p.learnCount();
 
-    source.gap = 4; source.setFontSize (12.0f);
-    for (auto* b : source.buttons) b->getProperties().set ("radius", 7.0);
-    shape.setFontSize (9.0f); scan.setFontSize (9.0f);
+    // ---- looks
+    engine.gap = 4; engine.setFontSize (13.0f);
+    for (auto* b : engine.buttons) b->getProperties().set ("radius", 8.0);
+    sizeKnob (voices, 7.5f, 8.5f, 12, 13);
+    sizeKnob (output, 7.5f, 8.5f, 12, 13);
+    voices.format = [] (float v) { return juce::String (juce::roundToInt (v)) + (v < 1.5f ? " NOTE" : " POLY"); };
+    for (auto* b : { &simpleBtn, &fullBtn })
+    {
+        styleChip (*b, 11.0f);
+        b->getProperties().set ("radius", 8.0);
+        b->setClickingTogglesState (false);
+    }
+    simpleBtn.setTooltip ("SIMPLE: five big knobs, each moving several controls at once.");
+    fullBtn.setTooltip ("FULL: every control. Nothing you set in SIMPLE is lost.");
+    simpleBtn.onClick = [this] { setPage (0); };
+    fullBtn.onClick = [this] { setPage (1); };
 
-    for (auto* k : { &input, &output })
+    for (auto* k : { &sAttack, &sRelease }) sizeKnob (*k, 8.0f, 10.5f, 15, 18);
+    sizeKnob (sGlide, 7.5f, 9.0f, 12, 14);
+    for (auto* k : { &position, &scan, &formant, &grain, &padSpeed, &padSize, &padJitter, &layersAmt, &unison, &detune, &drift, &glide,
+                     &fm, &chaos, &noise, &fCutoff, &fRes, &fEnv })
+        sizeKnob (*k, 7.5f, 9.5f, 14, 16);
+    for (auto* k : { &attack, &decay, &sustain, &release }) sizeKnob (*k, 7.0f, 8.5f, 12, 14);
+    for (auto* k : { &sAttack, &sRelease, &attack, &decay, &release, &sGlide, &glide })
+        k->format = [k] (float v) { return k->id == "glide" && v < 1.0f ? juce::String ("Off") : seconds (k->id == "glide" ? v / 1000.0f : v); };
+    sustain.format = percent;
+    for (int i = 0; i < 8; ++i)
     {
-        k->titleSize = 7.5f; k->valueSize = 8.5f; k->titleH = 12; k->valueH = 13;
+        auto& k = *fx[(size_t) i];
+        const auto id = k.id;
+        if (id == "cutoff") k.format = hz;
+        else k.format = percent;
     }
-    for (auto* k : { &size, &density, &spray, &position, &pitch, &drift, &reverse, &tone, &bloom, &width, &speed, &loopLen, &cutoff, &resonance })
-    {
-        k->titleSize = 8.0f; k->valueSize = 10.0f; k->titleH = 15; k->valueH = 17; k->brightValue = true;
-    }
-    for (auto* k : { &attack, &decay, &sustain, &release })
-    {
-        k->titleSize = 7.0f; k->valueSize = 8.5f; k->titleH = 12; k->valueH = 14; k->brightValue = true;
-    }
-    mix.titleSize = 9.0f; mix.valueSize = 12.0f; mix.titleH = 16; mix.valueH = 18; mix.brightValue = true;
-    tone.format = [] (float v)
-    {
-        if (std::abs (v) < 5.0f) return juce::String ("Even");
-        return juce::String (v < 0.0f ? "Dark " : "Bright ") + juce::String (juce::roundToInt (std::abs (v))) + "%";
-    };
-    density.format = [] (float v) { return juce::String (v, v < 10.0f ? 1 : 0) + " / s"; };
-    drift.format = [] (float v) { return juce::String (juce::roundToInt (v)) + " ct"; };
-    const auto seconds = [] (float v) { return v < 1.0f ? juce::String (juce::roundToInt (v * 1000.0f)) + " ms" : juce::String (v, v < 10.0f ? 1 : 0) + " s"; };
-    release.format = seconds; attack.format = seconds; decay.format = seconds;
-    sustain.format = [] (float v) { return juce::String (juce::roundToInt (v)) + "%"; };
-    speed.format = [] (float v) { return juce::String (juce::roundToInt (v)) + "%"; };
-    loopLen.format = [] (float v) { return juce::String (juce::roundToInt (v)) + "%"; };
-    resonance.format = [] (float v) { return juce::String (juce::roundToInt (v)) + "%"; };
-    cutoff.format = [] (float v) { return v < 1000.0f ? juce::String (juce::roundToInt (v)) + " Hz" : juce::String (v / 1000.0f, v < 10000.0f ? 2 : 1) + " kHz"; };
-    playMode.setFontSize (8.5f); playMode.gap = 3;
-    filterType.setFontSize (8.5f); filterType.gap = 3;
+    fCutoff.format = hz;
+    fRes.format = percent;
+    fEnv.format = [] (float v) { const int i = juce::roundToInt (v); return (i > 0 ? "+" : "") + juce::String (i) + "%"; };
+    position.format = percent;
+    scan.format = [] (float v) { return v < 0.5f ? juce::String ("hold") : percent (v); };
+    formant.format = [] (float v) { const int i = juce::roundToInt (v); return (i > 0 ? "+" : "") + juce::String (i) + " st"; };
+    grain.format = [] (float v) { return juce::String (v, 1) + " cycles"; };
+    padSpeed.format = percent;
+    padSize.format = [] (float v) { return juce::String (juce::roundToInt (v)) + " ms"; };
+    padJitter.format = percent;
+    layersAmt.format = percent;
+    unison.format = [] (float v) { return juce::String (juce::roundToInt (v)); };
+    detune.format = [] (float v) { return juce::String (juce::roundToInt (v)) + " ct"; };
+    drift.format = percent;
+    fm.format = percent; chaos.format = percent; noise.format = percent;
+
+    for (auto* c : { &sKeys, &keysMode, &scanRate, &filterType }) { c->setFontSize (8.5f); c->gap = 4; }
+    fmRatio.setFontSize (7.5f); fmRatio.gap = 2;
     mpe.getProperties().set ("fontSize", 8.5f);
     bendRange.format = [] (int i) { return "Bend " + juce::String (juce::CharPointer_UTF8 ("\xc2\xb1")) + juce::String (bendRangeSemis (i)) + " st"; };
     bendRange.fontSize = 8.0f;
+    delayTime.format = [] (int i) { return "Echo " + juce::String (delayTimes()[(size_t) i]); };
+    delayTime.fontSize = 8.0f;
+    styleChip (ownFile, 8.5f);
+    ownFile.setTooltip ("YOUR OWN FILE: play a WAV, AIFF, FLAC or MP3 of your own. LUMN finds its note. You can also drop one onto the cloud.");
+    ownFile.onClick = [this] { display.chooseFile(); };
+    styleChip (learnBtn, 9.0f);
+    learnBtn.setClickingTogglesState (false);
+    learnBtn.setTooltip ("MIDI LEARN: touch a control, then turn a knob on your controller. Press again when you're done.");
+    learnBtn.onClick = [this] { proc.setLearning (! proc.isLearning()); };
     styleChip (keyboardBtn, 9.0f);
     keyboardBtn.setClickingTogglesState (false);
-    keyboardBtn.setTooltip ("KEYBOARD: opens a keyboard under LUMN, so you can play it with the mouse. Its notes play LUMN just like your MIDI keys.");
+    keyboardBtn.setTooltip ("KEYBOARD: opens a keyboard under LUMN, so you can play it with the mouse.");
     keyboardBtn.onClick = [this] { setKeyboardOpen (! proc.getKeyboardOpen()); };
-    keys.getProperties().set ("fontSize", 10.0f);
-    snap.format = [] (int i)
-    {
-        static const char* t[] = { "Off: any pitch", "Major steps", "Minor steps", "Pentatonic steps", "Octaves only" };
-        return juce::String (t[juce::jlimit (0, 4, i)]);
-    };
-    snap.fontSize = 9.0f;
 
-    source.setBounds (474, 26, 212, 28);
-    input.setBounds (862, 4, 56, 66);
+    // ---- the fixed parts
+    engine.setBounds (474, 26, 212, 28);
+    voices.setBounds (862, 4, 56, 66);
     output.setBounds (930, 4, 56, 66);
     presetBar.setBounds (16, 80, 968, 26);
-    display.setBounds (16, 116, 968, 166);
+    display.setBounds (16, 116, 968, 140);
+    simpleBtn.setBounds (16, 268, 88, 28);
+    fullBtn.setBounds (110, 268, 88, 28);
+    sounds.setBounds (482, 268, 502, 28);
 
+    // SIMPLE
+    simple.setBounds (16, 308, 760, 264);
+    sAttack.setBounds (802, 340, 80, 94);
+    sRelease.setBounds (890, 340, 80, 94);
+    sKeys.setBounds (800, 460, 170, 22);
+    sGlide.setBounds (800, 494, 64, 70);
+
+    // FULL row 1
+    soundBox.setBounds (30, 350, 162, 28);
+    ownFile.setBounds (30, 404, 162, 22);
+    root.setBounds (30, 448, 162, 22);
+    {
+        int x = 228;
+        for (auto* k : { &position, &scan, &formant, &grain, &layersAmt }) { k->setBounds (x, 344, 68, 86); x += 68; }
+        x = 228 + 68;
+        for (auto* k : { &padSpeed, &padSize, &padJitter }) { k->setBounds (x, 344, 68, 86); x += 68; }
+    }
+    scanRate.setBounds (230, 450, 156, 20);
+    unison.setBounds (596, 344, 48, 86);
+    detune.setBounds (644, 344, 48, 86);
+    drift.setBounds (692, 344, 48, 86);
+    glide.setBounds (740, 344, 48, 86);
+    keysMode.setBounds (600, 450, 182, 20);
+    fm.setBounds (814, 344, 54, 86);
+    chaos.setBounds (868, 344, 54, 86);
+    noise.setBounds (922, 344, 54, 86);
+    fmRatio.setBounds (818, 450, 156, 20);
+    // FULL row 2
+    envShape.setBounds (30, 528, 246, 40);
     {
         int x = 30;
-        for (auto* k : { &size, &density, &spray, &position }) { k->setBounds (x, 334, 72, 88); x += 72; }
+        for (auto* k : { &attack, &decay, &sustain, &release }) { k->setBounds (x, 574, 62, 70); x += 62; }
     }
-    shape.setBounds (30, 441, 286, 20);
-    scan.setBounds (30, 481, 286, 19);
-    {
-        int x = 354;
-        for (auto* k : { &pitch, &drift, &reverse }) { k->setBounds (x, 334, 72, 88); x += 72; }
-    }
-    for (int i = 0; i < kNumLayers; ++i) layers[(size_t) i]->setBounds (354 + i * 56, 441, 52, 20);
-    snap.setBounds (354, 481, 140, 19);
-    keys.setBounds (500, 481, 76, 19);
-    freeze.setBounds (600, 296, 152, 210);
-    if (sounds != nullptr) sounds->setBounds (600, 296, 152, 210);
-    mix.setBounds (828, 306, 90, 110);
-    {
-        int x = 772;
-        for (auto* k : { &tone, &bloom, &width }) { k->setBounds (x, 418, 68, 86); x += 68; }
-    }
-
-    // row 2: PLAY, ENVELOPE, FILTER, MOTION
-    playMode.setBounds (30, 562, 186, 20);
-    speed.setBounds (38, 592, 72, 92);
-    loopLen.setBounds (126, 592, 72, 92);
-    envShape.setBounds (254, 554, 204, 40);
-    {
-        int x = 254;
-        for (auto* k : { &attack, &decay, &sustain, &release }) { k->setBounds (x, 598, 51, 72); x += 51; }
-    }
-    mpe.setBounds (254, 674, 44, 16);
-    bendRange.setBounds (304, 674, 98, 16);
-    filterType.setBounds (496, 562, 144, 20);
-    cutoff.setBounds (496, 592, 72, 92);
-    resonance.setBounds (568, 592, 72, 92);
-    motion.setBounds (664, 516, 320, 180);
-
-    // row 3: MOOD and MACROS, then the info bar, DRAG and KEYBOARD
-    moods.setBounds (16, 706, 708, 88);
-    macros.setBounds (734, 706, 250, 88);
-    dragOut.setBounds (700, 804, 170, 26);
-    keyboardBtn.setBounds (878, 804, 106, 26);
-    keyboard.setBounds (16, designH + 4, 968, keyboardH - 16);
+    mpe.setBounds (30, 648, 44, 16);
+    bendRange.setBounds (80, 648, 100, 16);
+    filterType.setBounds (314, 528, 182, 20);
+    fCutoff.setBounds (312, 560, 62, 86);
+    fRes.setBounds (374, 560, 62, 86);
+    fEnv.setBounds (436, 560, 62, 86);
+    motion.setBounds (520, 490, 320, 180);
+    macros.setBounds (850, 490, 134, 180);
 
     setResizable (true, true);
+    layout();
     fitWindow (false);
     startTimerHz (30);
 }
@@ -189,6 +232,36 @@ LumnAudioProcessorEditor::~LumnAudioProcessorEditor()
     stopTimer();
     board.setLookAndFeel (nullptr);
     setLookAndFeel (nullptr);
+}
+
+void LumnAudioProcessorEditor::setPage (int p)
+{
+    p = juce::jlimit (0, 1, p);
+    if (proc.getPage() != p) proc.setPage (p);
+    if (p == page && getWidth() > 0) return;
+    page = p;
+    layout();
+    fitWindow (true);
+}
+
+/** Shows the page's controls and puts the FX row, info bar and keyboard under it. */
+void LumnAudioProcessorEditor::layout()
+{
+    simpleBtn.setToggleState (page == 0, juce::dontSendNotification);
+    fullBtn.setToggleState (page == 1, juce::dontSendNotification);
+    for (auto* c : simpleOnly) c->setVisible (page == 0);
+    for (auto* c : fullOnly) c->setVisible (page == 1);
+    shownEngine = -1;   // the next tick sorts out TONE and PAD
+
+    const int t = fxTop();
+    for (int i = 0; i < 8; ++i) fx[(size_t) i]->setBounds (36 + i * 118, t + 46, 84, 82);
+    delayTime.setBounds (740, t + 12, 110, 20);
+    learnBtn.setBounds (860, t + 11, 110, 22);
+    const int ib = t + 148;
+    dragOut.setBounds (700, ib, 170, 26);
+    keyboardBtn.setBounds (878, ib, 106, 26);
+    keyboard.setBounds (16, pageH() + 4, 968, keyboardH - 16);
+    board.repaint();
 }
 
 void LumnAudioProcessorEditor::setKeyboardOpen (bool b)
@@ -202,17 +275,15 @@ void LumnAudioProcessorEditor::fitWindow (bool keepWidth)
     const int h = boardH();
     keyboard.setVisible (proc.getKeyboardOpen());
     keyboardBtn.setToggleState (proc.getKeyboardOpen(), juce::dontSendNotification);
+    getConstrainer()->setFixedAspectRatio (0.0);
     setResizeLimits (designW / 2, h / 2, designW * 2, h * 2);
     getConstrainer()->setFixedAspectRatio ((double) designW / h);
     int w = keepWidth && getWidth() > 0 ? getWidth() : designW;
-    if (! keepWidth)
+    // keep the whole board on a short screen
+    if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
     {
-        // start smaller on a short screen, so the whole board fits
-        if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
-        {
-            const int room = juce::roundToInt (d->userArea.getHeight() * 0.9);
-            if (h > room) w = std::max (designW / 2, room * designW / h);
-        }
+        const int room = juce::roundToInt (d->userArea.getHeight() * 0.9);
+        if (juce::roundToInt ((double) w * h / designW) > room) w = std::max (designW / 2, room * designW / h);
     }
     setSize (w, juce::roundToInt ((double) w * h / designW));
     resized();
@@ -226,7 +297,7 @@ void LumnAudioProcessorEditor::resized()
     board.setTransform (juce::AffineTransform::scale (s));
     overlay.setBounds (0, 0, designW, h);
     logoHotspot.setBounds (16, 8, 210, 64);
-    about.setBounds (0, 0, designW, designH);
+    about.setBounds (0, 0, designW, pageH());
 }
 
 void LumnAudioProcessorEditor::paint (juce::Graphics& g) { g.fillAll (col::bg); }
@@ -246,39 +317,43 @@ juce::String LumnAudioProcessorEditor::hoverText() const
 
 void LumnAudioProcessorEditor::timerCallback()
 {
+    if (proc.getPage() != page) setPage (proc.getPage());
     presetBar.refresh();
     display.update();
-    freeze.update();
-    moods.update();
-    envShape.update();
-    motion.update();
-    macros.update();
-    dragOut.update();
-    if (sounds != nullptr) sounds->update();
-
-    auto& e = proc.getEngine();
-    const juce::String t1 = juce::String (e.bpm.load(), 1);
-    const bool sync = e.hostSync.load();
-    const bool smp = proc.inSampleMode();
-    const bool kys = proc.keysOn();
-    if (kys != inKeys)
+    sounds.update();
+    if (page == 0) simple.update();
+    else
     {
-        inKeys = kys;
-        for (auto* k : { &attack, &decay, &sustain, &release }) k->setAlpha (kys ? 1.0f : 0.45f);
+        soundBox.update();
+        root.update();
+        envShape.update();
+        motion.update();
+        macros.update();
     }
-    if (const int m = (int) proc.getPlain ("play_mode"); m != shownMode)
+    dragOut.update();
+    learnBtn.setToggleState (proc.isLearning(), juce::dontSendNotification);
+
+    // TONE and PAD show their own controls
+    if (const int em = proc.getEngineMode(); em != shownEngine)
     {
-        shownMode = m;
-        speed.setAlpha (m == kCloud ? 0.45f : 1.0f);
-        loopLen.setAlpha (m == kLoop || m == kBounce ? 1.0f : 0.45f);
-        scan.setAlpha (m == kCloud ? 1.0f : 0.45f);
+        shownEngine = em;
+        for (auto* c : toneOnly) c->setVisible (page == 1 && em == kTone);
+        for (auto* c : padOnly) c->setVisible (page == 1 && em == kPad);
+        for (juce::Component* c : std::initializer_list<juce::Component*> { &fm, &fmRatio }) c->setAlpha (em == kPad ? 0.45f : 1.0f);
+        // the octave layers sit under the knobs, after SCAN RATE in TONE
+        const int x0 = em == kTone ? 394 : 230;
+        for (int i = 0; i < kNumOctaves; ++i) octaves[(size_t) i]->setBounds (x0 + i * 34, 450, 30, 20);
+        board.repaint();
     }
     if (const int f = (int) proc.getPlain ("filter_type"); f != shownFilter)
     {
         shownFilter = f;
-        cutoff.setAlpha (f > 0 ? 1.0f : 0.45f);
-        resonance.setAlpha (f > 0 ? 1.0f : 0.45f);
+        fRes.setAlpha (f == kVowel ? 0.45f : 1.0f);
     }
+
+    auto& e = proc.getEngine();
+    const juce::String t1 = juce::String (e.bpm.load(), 1);
+    const bool sync = e.hostSync.load();
     auto i = hoverText();
     const auto now = juce::Time::getMillisecondCounter();
     if (proc.learnCount() != seenLearn) { seenLearn = proc.learnCount(); learnedUntil = now + 4000; }
@@ -288,27 +363,21 @@ void LumnAudioProcessorEditor::timerCallback()
             + ". Right-click it to cancel.";
     else if (now < learnedUntil && ! proc.lastLearned().empty())
         i = juce::String (def (proc.lastLearned()).name).toUpperCase() + " now follows your keyboard's " + proc.midiLabel (proc.lastLearned()) + "."
-            + (proc.isLearning() ? " Touch another control, or press MIDI when you're done." : "");
+            + (proc.isLearning() ? " Touch another control, or press MIDI LEARN when you're done." : "");
     else if (i.isEmpty() && proc.isLearning())
-        i = "MIDI LEARN is on: touch a control, then turn a knob on your keyboard. Press MIDI again when you're done.";
-    if (i.isEmpty() && proc.getPlain ("stop") > 0.5f)
-        i = "STOPPED: the cloud is quiet and your sound stays loaded. Press PLAY at the top of the cloud to start it again.";
-    else if (i.isEmpty() && e.heldByHost.load())
-        i = "FOLLOW: the cloud waits for your DAW to play and fades out when you stop it there. Turn FOLLOW off to keep it going while stopped.";
-    if (i.isEmpty() && kys)
-        i = e.notesSeen.load() == 0
-              ? juce::String ("KEYS: no notes yet. In Ableton, set a MIDI track's MIDI To to this track and LUMN, and its Monitor to In. In the app, pick your keyboard in the audio settings.")
-              : juce::String ("KEYS: each note plays the cloud at its pitch, C3 as it is. The ENVELOPE sets how each note swells in and fades after you let go.");
-    if (i.isEmpty() && LumnAudioProcessor::isInstrument())
-        i = "LUMN INSTRUMENT: pick a sound under SOUNDS or drop in your own, then play it from your keys or the KEYBOARD button. Hover over anything to learn what it does.";
+        i = "MIDI LEARN is on: touch a control, then turn a knob on your keyboard. Press MIDI LEARN again when you're done.";
+    if (i.isEmpty() && ! proc.hasSample())
+        i = "No sound loaded: pick one under SOUNDS, or drop a WAV, AIFF or MP3 onto the cloud.";
+    if (i.isEmpty() && e.notesSeen.load() == 0)
+        i = "Play a note on your keys, or press KEYBOARD to play with the mouse. Hover over anything to learn what it does.";
     if (i.isEmpty())
-        i = smp ? "SAMPLE: pick a built-in sound or drop a file onto the cloud, then turn SIZE, SPRAY and POSITION. Hover over anything to learn what it does."
-                : "Put LUMN on any track and play: it grains the last 8 seconds. HOLD keeps a moment ringing. Hover over anything to learn what it does.";
-    if (t1 != tempoText || sync != tempoSync || i != info || smp != inSample)
+        i = page == 0 ? "SIMPLE: turn a big knob to move several controls at once. Tap FULL to fine tune."
+                      : "FULL: every control. The 8 FX knobs stay the same in both views.";
+    if (t1 != tempoText || sync != tempoSync || i != info)
     {
-        tempoText = t1; tempoSync = sync; info = i; inSample = smp;
+        tempoText = t1; tempoSync = sync; info = i;
         board.repaint (juce::Rectangle<int> (700, 4, 150, 60));
-        board.repaint (juce::Rectangle<int> (16, 802, 680, 30));
+        board.repaint (juce::Rectangle<int> (16, fxTop() + 146, 680, 30));
     }
 
     // MIDI learn marks
@@ -390,34 +459,26 @@ float LumnAudioProcessorEditor::drawWordmark (juce::Graphics& g, float left, flo
     return tb.getWidth() + 4.0f + 46.0f;
 }
 
+
 void LumnAudioProcessorEditor::paintBoard (juce::Graphics& g)
 {
     g.fillAll (col::bg);
     paintLogo (g);
+    auto label = [&] (float x, float y, const juce::String& t) { text (g, x, y, t, col::muted, 7.5f, W::bold, -1, 2.2f); };
 
     // tagline
-    text (g, 250.0f, 20.0f, "GRANULAR TEXTURE ENGINE", col::ink, 10.0f, W::extraBold, -1, 1.7f);
+    text (g, 250.0f, 20.0f, "GRANULAR INSTRUMENT", col::ink, 10.0f, W::extraBold, -1, 1.7f);
     g.setGradientFill (col::opal ({ 250.0f, 38.0f, 94.0f, 2.0f }));
     g.fillRoundedRectangle (250.0f, 38.0f, 94.0f, 2.0f, 1.0f);
-    text (g, 250.0f, 46.0f, juce::CharPointer_UTF8 ("pads \xc2\xb7 risers \xc2\xb7 atmospheres"), col::muted, 9.0f, W::regular);
+    text (g, 250.0f, 46.0f, "any sound, played like a synth", col::muted, 9.0f, W::regular);
 
-    // source switch, or the instrument's badge
-    if (LumnAudioProcessor::isInstrument())
-    {
-        text (g, 470.0f, 9.0f, "MODE", col::muted, 7.5f, W::bold, -1, 2.2f);
-        drawPanel (g, { 470.0f, 22.0f, 220.0f, 36.0f }, col::panel, col::edge, 9.0f);
-        g.setGradientFill (col::opal ({ 478.0f, 28.0f, 204.0f, 24.0f }));
-        g.fillRoundedRectangle (478.0f, 28.0f, 204.0f, 24.0f, 7.0f);
-        text (g, 580.0f, 33.5f, "INSTRUMENT", juce::Colours::white, 12.0f, W::extraBold, 0, 2.0f);
-    }
-    else
-    {
-        text (g, 470.0f, 9.0f, "SOURCE", col::muted, 7.5f, W::bold, -1, 2.2f);
-        drawPanel (g, { 470.0f, 22.0f, 220.0f, 36.0f }, col::panel, col::edge, 9.0f);
-    }
+    // engine
+    label (470.0f, 9.0f, "ENGINE");
+    drawPanel (g, { 470.0f, 22.0f, 220.0f, 36.0f }, col::panel, col::edge, 9.0f);
+    text (g, 580.0f, 62.0f, juce::CharPointer_UTF8 ("TONE plays it as a synth \xc2\xb7 PAD holds it smooth"), col::muted, 7.0f, W::regular, 0);
 
     // tempo
-    text (g, 712.0f, 9.0f, "TEMPO", col::muted, 7.5f, W::bold, -1, 2.2f);
+    label (712.0f, 9.0f, "TEMPO");
     drawPanel (g, { 712.0f, 22.0f, 124.0f, 36.0f }, col::panel, col::edge, 9.0f);
     g.setColour (tempoSync ? col::acc : col::muted.withAlpha (0.6f));
     g.fillEllipse (722.0f, 30.0f, 6.0f, 6.0f);
@@ -425,53 +486,82 @@ void LumnAudioProcessorEditor::paintBoard (juce::Graphics& g)
     text (g, bx + 4.0f, 27.5f, "BPM", col::ink, 9.0f, W::bold);
     text (g, 722.0f, 44.0f, tempoSync ? "SYNCED TO HOST" : "INTERNAL CLOCK", col::muted, 6.5f, W::bold, -1, 1.6f);
 
-    // panels
-    drawPanel (g, { 16.0f, 116.0f, 968.0f, 166.0f });
-    drawPanel (g, { 16.0f, 296.0f, 314.0f, 210.0f });
-    panelTitle (g, 30.0f, 310.0f, "GRAIN", "the size, number and spread of the pieces");
-    text (g, 30.0f, 429.0f, "SHAPE", col::muted, 7.5f, W::bold, -1, 2.2f);
-    text (g, 30.0f, 469.0f, "SCAN", col::muted, 7.5f, W::bold, -1, 2.2f);
+    // the cloud's panel, and the row under it
+    drawPanel (g, { 16.0f, 116.0f, 968.0f, 140.0f });
+    g.setColour (col::muted);
+    g.setFont (LnF::inter (W::regular, 8.5f));
+    g.drawFittedText (page == 0 ? "Five big knobs, each moves several controls." : "Every control. Nothing you set in SIMPLE is lost.",
+                      { 210, 268, 210, 28 }, juce::Justification::centredLeft, 2, 0.85f);
+    label (432.0f, 278.0f, "SOUNDS");
 
-    drawPanel (g, { 340.0f, 296.0f, 250.0f, 210.0f });
-    panelTitle (g, 354.0f, 310.0f, "PITCH", "tune it, stack it, or play it from your keys");
-    text (g, 354.0f, 429.0f, "LAYERS", col::muted, 7.5f, W::bold, -1, 2.2f);
-    text (g, 354.0f, 469.0f, "SNAP", col::muted, 7.5f, W::bold, -1, 2.2f);
-    if (! LumnAudioProcessor::isInstrument()) text (g, 500.0f, 469.0f, "PLAY FROM", col::muted, 7.5f, W::bold, -1, 2.2f);
+    const bool pad = proc.getEngineMode() == kPad;
+    if (page == 0)
+    {
+        drawPanel (g, { 16.0f, 308.0f, 760.0f, 264.0f });
+        drawPanel (g, { 786.0f, 308.0f, 198.0f, 264.0f }, col::soft, col::hi.withAlpha (0.6f));
+        panelTitle (g, 800.0f, 322.0f, "PLAY");
+        text (g, 970.0f, 324.0f, "how notes start and end", col::muted, 7.5f, W::regular, 1);
+        label (800.0f, 448.0f, "KEYS");
+        text (g, 874.0f, 518.0f, "slides between", col::muted, 8.0f, W::regular);
+        text (g, 874.0f, 530.0f, "the notes you play", col::muted, 8.0f, W::regular);
+    }
+    else
+    {
+        drawPanel (g, { 16.0f, 308.0f, 190.0f, 172.0f });
+        panelTitle (g, 30.0f, 322.0f, "SOUND", "what the grains read");
+        text (g, 30.0f, 388.0f, "36 built-in sounds in six groups", col::muted, 7.5f, W::regular);
+        label (30.0f, 436.0f, "ROOT");
 
-    drawPanel (g, { 600.0f, 296.0f, 152.0f, 210.0f });
-    if (! LumnAudioProcessor::isInstrument()) panelTitle (g, 614.0f, 310.0f, "FREEZE");
+        drawPanel (g, { 216.0f, 308.0f, 360.0f, 172.0f });
+        panelTitle (g, 230.0f, 322.0f, pad ? "PAD" : "TONE", pad ? "the sound itself, held smooth and tuned" : "a thin slice of the sound, played at your note");
+        if (! pad) label (230.0f, 438.0f, "SCAN RATE");
+        label (pad ? 230.0f : 394.0f, 438.0f, "OCTAVE LAYERS");
 
-    drawPanel (g, { 762.0f, 296.0f, 222.0f, 210.0f }, col::soft, col::hi.withAlpha (0.6f));
-    panelTitle (g, 776.0f, 310.0f, "MASTER");
+        drawPanel (g, { 586.0f, 308.0f, 210.0f, 172.0f });
+        panelTitle (g, 600.0f, 322.0f, "VOICES", "stack it, spread it, glide it");
+        label (600.0f, 438.0f, "KEYS");
 
-    // row 2
-    drawPanel (g, { 16.0f, 516.0f, 214.0f, 180.0f });
-    panelTitle (g, 30.0f, 530.0f, "PLAY", "how LUMN reads the sound");
-    drawPanel (g, { 240.0f, 516.0f, 232.0f, 180.0f });
-    panelTitle (g, 254.0f, 530.0f, "ENVELOPE", "each note's swell and fade");
-    drawPanel (g, { 482.0f, 516.0f, 172.0f, 180.0f });
-    panelTitle (g, 496.0f, 530.0f, "FILTER", "colour the grains");
-    drawPanel (g, { 664.0f, 516.0f, 320.0f, 180.0f });
+        drawPanel (g, { 806.0f, 308.0f, 178.0f, 172.0f });
+        panelTitle (g, 820.0f, 322.0f, "GRIT", pad ? "FM works in TONE" : "growl it, FM it");
+        label (820.0f, 438.0f, "FM RATIO");
 
-    // row 3
-    drawPanel (g, { 16.0f, 706.0f, 708.0f, 88.0f });
-    drawPanel (g, { 734.0f, 706.0f, 250.0f, 88.0f }, col::soft, col::hi.withAlpha (0.6f));
+        drawPanel (g, { 16.0f, 490.0f, 274.0f, 180.0f });
+        panelTitle (g, 30.0f, 504.0f, "ENVELOPE", "each note's swell and fade");
+        drawPanel (g, { 300.0f, 490.0f, 210.0f, 180.0f });
+        panelTitle (g, 314.0f, 504.0f, "FILTER", "shape the tone");
+        drawPanel (g, { 520.0f, 490.0f, 320.0f, 180.0f });
+        drawPanel (g, { 850.0f, 490.0f, 134.0f, 180.0f }, col::soft, col::hi.withAlpha (0.6f));
+    }
+
+    // FX: the eight knobs your controller lands on
+    const float t = (float) fxTop();
+    drawPanel (g, { 16.0f, t, 968.0f, 136.0f });
+    panelTitle (g, 30.0f, t + 14.0f, "FX", "on everything LUMN plays, and the 8 knobs on your keyboard land here");
+    for (int i = 0; i < 8; ++i)
+    {
+        const auto kb = fx[(size_t) i]->getBounds().toFloat();
+        const juce::Rectangle<float> badge (kb.getX() - 2.0f, kb.getBottom() - 15.0f, 13.0f, 13.0f);
+        g.setGradientFill (col::opal (badge));
+        g.fillRoundedRectangle (badge, 3.0f);
+        text (g, badge.getCentreX(), badge.getY() + 2.0f, juce::String (i + 1), juce::Colours::white, 8.0f, W::extraBold, 0);
+    }
 
     // info bar
     {
-        const juce::Rectangle<float> r (16.0f, 804.0f, 676.0f, 26.0f);
+        const juce::Rectangle<float> r (16.0f, t + 148.0f, 676.0f, 26.0f);
         drawPanel (g, r, col::panel, col::edge, 7.0f, false);
         g.setColour (col::acc);
-        g.fillEllipse (28.0f, 814.0f, 6.0f, 6.0f);
+        g.fillEllipse (28.0f, r.getCentreY() - 3.0f, 6.0f, 6.0f);
         g.setColour (col::ink);
         g.setFont (LnF::inter (W::regular, 9.0f));
         g.drawFittedText (info, r.withTrimmedLeft (26.0f).withTrimmedRight (12.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
     }
 
     // the drop-down keyboard
-    if (proc.getKeyboardOpen()) drawPanel (g, { 16.0f, (float) designH, 968.0f, (float) keyboardH - 12.0f });
+    if (proc.getKeyboardOpen()) drawPanel (g, { 16.0f, (float) pageH(), 968.0f, (float) keyboardH - 12.0f });
 
     // footer: the company, bottom centre
-    drawCompanyLogo (g, 500.0f, 852.0f, 9.0f);
-    text (g, 984.0f, 862.0f, "v" JucePlugin_VersionString, col::muted, 7.0f, W::bold, 1, 1.6f);
+    const float fy = (float) pageH() - 30.0f;
+    drawCompanyLogo (g, 500.0f, fy, 9.0f);
+    text (g, 984.0f, fy + 10.0f, "v" JucePlugin_VersionString, col::muted, 7.0f, W::bold, 1, 1.6f);
 }

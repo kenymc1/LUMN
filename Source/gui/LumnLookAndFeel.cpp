@@ -155,9 +155,18 @@ void LumnLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, 
         juce::Path val;
         val.addCentredArc (c.x, c.y, ar, ar, 0.0f, std::min (from, angle), std::max (from, angle), true);
         // the arc runs pink at the bottom left through teal to blue at the bottom right
-        juce::ColourGradient gr (col::pink, c.x - r, c.y + r, col::blue, c.x + r, c.y + r, false);
-        gr.addColour (0.5, col::teal);
-        g.setGradientFill (gr);
+        if (s.getProperties().contains ("arc"))
+        {
+            // a knob with its own colour (the SIMPLE knobs): light at the start, full colour at the end
+            const auto ac = juce::Colour ((juce::uint32) (juce::int64) s.getProperties()["arc"]);
+            g.setGradientFill (juce::ColourGradient (ac.withMultipliedSaturation (0.6f).brighter (0.35f), c.x - r, c.y + r, ac, c.x + r, c.y - r, false));
+        }
+        else
+        {
+            juce::ColourGradient gr (col::pink, c.x - r, c.y + r, col::blue, c.x + r, c.y + r, false);
+            gr.addColour (0.5, col::teal);
+            g.setGradientFill (gr);
+        }
         g.strokePath (val, juce::PathStrokeType (trackW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
@@ -186,6 +195,12 @@ void LumnLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, 
 {
     auto r = b.getLocalBounds().toFloat().reduced (0.5f);
     const float radius = (float) b.getProperties().getWithDefault ("radius", 5.0);
+    if (b.getToggleState() && b.getProperties().contains ("solid"))
+    {
+        g.setColour (juce::Colour ((juce::uint32) (juce::int64) b.getProperties()["solid"]));
+        g.fillRoundedRectangle (r, radius);
+        return;
+    }
     if (b.getToggleState())
     {
         g.setColour (col::acc.withAlpha (0.12f));
@@ -210,6 +225,19 @@ void LumnLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, bo
     g.setColour (c.withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.35f));
     auto area = b.getLocalBounds().reduced (3, 1);
     if (const int pad = (int) b.getProperties().getWithDefault ("iconPad", 0); pad > 0) area.removeFromLeft (pad - 3);
+    if (b.getProperties().contains ("dot"))
+    {
+        // a coloured dot before the words (the sound groups)
+        const auto f = getTextButtonFont (b, b.getHeight());
+        const float tw = juce::GlyphArrangement::getStringWidth (f, b.getButtonText());
+        const float x = (float) area.getCentreX() - (tw + 10.0f) * 0.5f;
+        const auto dc = juce::Colour ((juce::uint32) (juce::int64) b.getProperties()["dot"]);
+        g.setColour (b.getToggleState() ? juce::Colours::white : dc);
+        g.fillEllipse (x, (float) area.getCentreY() - 2.5f, 5.0f, 5.0f);
+        g.setColour (c.withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.35f));
+        g.drawText (b.getButtonText(), juce::Rectangle<float> (x + 10.0f, (float) area.getY(), tw + 2.0f, (float) area.getHeight()), juce::Justification::centredLeft, false);
+        return;
+    }
     g.drawFittedText (b.getButtonText(), area, juce::Justification::centred, 1, 0.8f);
 }
 

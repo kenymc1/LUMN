@@ -10,20 +10,16 @@ set -euo pipefail
 BUILD_DIR="${1:?build dir}"
 VERSION="${2:?version}"
 ART="$BUILD_DIR/LUMN_artefacts/Release"
-IART="$BUILD_DIR/LUMNInstrument_artefacts/Release"
 OUT="$BUILD_DIR/installer"
 STAGE="$OUT/stage"
 ID="com.mceastlandaudio.lumn"
 
-rm -rf "$OUT"; mkdir -p "$STAGE/vst3" "$STAGE/au" "$STAGE/app" "$STAGE/ivst3" "$STAGE/iau" "$OUT/pkgs"
+rm -rf "$OUT"; mkdir -p "$STAGE/vst3" "$STAGE/au" "$STAGE/app" "$OUT/pkgs"
 
 cp -R "$ART/VST3/LUMN.vst3"       "$STAGE/vst3/"
 cp -R "$ART/AU/LUMN.component"    "$STAGE/au/"
 cp -R "$ART/Standalone/LUMN.app"  "$STAGE/app/"
-cp -R "$IART/VST3/LUMN Instrument.vst3"     "$STAGE/ivst3/"
-cp -R "$IART/AU/LUMN Instrument.component"  "$STAGE/iau/"
-BUNDLES=("$STAGE/vst3/LUMN.vst3" "$STAGE/au/LUMN.component" "$STAGE/app/LUMN.app"
-         "$STAGE/ivst3/LUMN Instrument.vst3" "$STAGE/iau/LUMN Instrument.component")
+BUNDLES=("$STAGE/vst3/LUMN.vst3" "$STAGE/au/LUMN.component" "$STAGE/app/LUMN.app")
 
 if [[ -n "${LUMN_APP_SIGN_ID:-}" ]]; then
   for b in "${BUNDLES[@]}"; do
@@ -43,10 +39,6 @@ pkgbuild --root "$STAGE/au" --identifier "$ID.au" --version "$VERSION" \
          --install-location "/Library/Audio/Plug-Ins/Components" "$OUT/pkgs/LUMN-AU.pkg"
 pkgbuild --root "$STAGE/app" --identifier "$ID.app" --version "$VERSION" \
          --install-location "/Applications" "$OUT/pkgs/LUMN-App.pkg"
-pkgbuild --root "$STAGE/ivst3" --identifier "$ID.instrument.vst3" --version "$VERSION" \
-         --install-location "/Library/Audio/Plug-Ins/VST3" "$OUT/pkgs/LUMN-Instrument-VST3.pkg"
-pkgbuild --root "$STAGE/iau" --identifier "$ID.instrument.au" --version "$VERSION" \
-         --install-location "/Library/Audio/Plug-Ins/Components" "$OUT/pkgs/LUMN-Instrument-AU.pkg"
 
 cat > "$OUT/distribution.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
@@ -59,19 +51,13 @@ cat > "$OUT/distribution.xml" <<XML
     <line choice="vst3"/>
     <line choice="au"/>
     <line choice="app"/>
-    <line choice="ivst3"/>
-    <line choice="iau"/>
   </choices-outline>
-  <choice id="vst3" title="LUMN VST3 (Ableton Live and most DAWs)"><pkg-ref id="$ID.vst3"/></choice>
-  <choice id="au"   title="LUMN Audio Unit (Logic, GarageBand)"><pkg-ref id="$ID.au"/></choice>
+  <choice id="vst3" title="LUMN instrument VST3 (Ableton Live and most DAWs)"><pkg-ref id="$ID.vst3"/></choice>
+  <choice id="au"   title="LUMN instrument Audio Unit (Logic, GarageBand)"><pkg-ref id="$ID.au"/></choice>
   <choice id="app"  title="LUMN Standalone app"><pkg-ref id="$ID.app"/></choice>
-  <choice id="ivst3" title="LUMN Instrument VST3 (for MIDI tracks)"><pkg-ref id="$ID.instrument.vst3"/></choice>
-  <choice id="iau"   title="LUMN Instrument Audio Unit (Logic, GarageBand)"><pkg-ref id="$ID.instrument.au"/></choice>
   <pkg-ref id="$ID.vst3" version="$VERSION">LUMN-VST3.pkg</pkg-ref>
   <pkg-ref id="$ID.au"   version="$VERSION">LUMN-AU.pkg</pkg-ref>
   <pkg-ref id="$ID.app"  version="$VERSION">LUMN-App.pkg</pkg-ref>
-  <pkg-ref id="$ID.instrument.vst3" version="$VERSION">LUMN-Instrument-VST3.pkg</pkg-ref>
-  <pkg-ref id="$ID.instrument.au"   version="$VERSION">LUMN-Instrument-AU.pkg</pkg-ref>
 </installer-gui-script>
 XML
 

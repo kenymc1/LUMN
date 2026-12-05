@@ -41,14 +41,10 @@ jobs:
         run: cmake --build build -- -k 0
       - name: Sound tests
         run: ./build/LumnDspTests_artefacts/$BUILD_TYPE/LumnDspTests
-      - name: Loading, clearing and saving a sound
-        run: xvfb-run -a ./build/LumnStateTests_artefacts/$BUILD_TYPE/LumnStateTests
-      - name: The instrument build's state tests
-        run: xvfb-run -a ./build/LumnInstrumentTests_artefacts/$BUILD_TYPE/LumnInstrumentTests
+      - name: Sounds, presets, SIMPLE and FULL, MIDI learn
+        run: xvfb-run -a -s "-screen 0 1920x1200x24" ./build/LumnStateTests_artefacts/$BUILD_TYPE/LumnStateTests
       - name: Load the VST3 like a DAW does
-        run: |
-          xvfb-run -a ./build/LumnHostTest_artefacts/$BUILD_TYPE/LumnHostTest build/LUMN_artefacts/$BUILD_TYPE/VST3/LUMN.vst3
-          xvfb-run -a ./build/LumnHostTest_artefacts/$BUILD_TYPE/LumnHostTest "build/LUMNInstrument_artefacts/$BUILD_TYPE/VST3/LUMN Instrument.vst3"
+        run: xvfb-run -a -s "-screen 0 1920x1200x24" ./build/LumnHostTest_artefacts/$BUILD_TYPE/LumnHostTest build/LUMN_artefacts/$BUILD_TYPE/VST3/LUMN.vst3
       - name: pluginval (third-party plugin validator by Tracktion)
         if: github.event_name == 'workflow_dispatch' && inputs.run_pluginval
         run: |
@@ -82,10 +78,7 @@ jobs:
           mkdir -p ~/Library/Audio/Plug-Ins/Components
           cp -R build/LUMN_artefacts/$BUILD_TYPE/AU/LUMN.component ~/Library/Audio/Plug-Ins/Components/
           killall -9 AudioComponentRegistrar || true
-          auval -v aumf Lum1 McEm
-          cp -R "build/LUMNInstrument_artefacts/$BUILD_TYPE/AU/LUMN Instrument.component" ~/Library/Audio/Plug-Ins/Components/
-          killall -9 AudioComponentRegistrar || true
-          auval -v aumu LumI McEm
+          auval -v aumu Lum4 McEm
       # Signing runs only when the repository has these secrets. Without them the
       # installer is unsigned, which is fine for testing on your own Mac.
       - name: Import signing certificates
@@ -147,8 +140,7 @@ jobs:
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -Last 1
           & $signtool.FullName sign /f cert.pfx /p $env:WIN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
             "build\LUMN_artefacts\Release\VST3\LUMN.vst3\Contents\x86_64-win\LUMN.vst3" `
-            "build\LUMN_artefacts\Release\Standalone\LUMN.exe" `
-            "build\LUMNInstrument_artefacts\Release\VST3\LUMN Instrument.vst3\Contents\x86_64-win\LUMN Instrument.vst3"
+            "build\LUMN_artefacts\Release\Standalone\LUMN.exe"
           Remove-Item cert.pfx
       - name: Build the installer
         shell: pwsh

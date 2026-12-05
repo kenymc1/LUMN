@@ -20,14 +20,11 @@ juce::String formatValue (const ParamDef& d, float v)
 }
 
 /** Parameters that are a press, not a setting: undo, presets and snapshots leave them alone. */
-bool isAction (const std::string& id) { return id == "freeze" || id == "rise_go" || id == "stop"; }
+bool isAction (const std::string&) { return false; }
 /** Parameters that belong to the session rather than to a sound. */
-bool isSession (const std::string& id)
-{
-    return id == "source" || id == "in_gain" || id == "out_gain" || id == "keys" || id == "follow" || id == "mpe" || id == "bend_range";
-}
+bool isSession (const std::string& id) { return id == "out_gain" || id == "mpe" || id == "bend_range"; }
 /** Moves whose touch stays open while they are on, so the host writes the whole hold. */
-bool isHeldTouch (const std::string& id) { return id == "freeze"; }
+bool isHeldTouch (const std::string&) { return false; }
 
 constexpr double kMaxSampleSeconds = 120.0;
 } // namespace
@@ -71,16 +68,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout LumnAudioProcessor::createLa
 
 juce::AudioProcessor::BusesProperties LumnAudioProcessor::makeBuses()
 {
-    if (LumnAudioProcessor::isInstrument())
-        return BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true);
-    return BusesProperties()
-               .withInput ("Input", juce::AudioChannelSet::stereo(), true)
-               .withOutput ("Output", juce::AudioChannelSet::stereo(), true);
+    return BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true);
 }
 
 LumnAudioProcessor::LumnAudioProcessor()
     : AudioProcessor (makeBuses()),
-      apvts (*this, nullptr, isInstrument() ? "LUMNI" : "LUMN", createLayout())
+      apvts (*this, nullptr, "LUMN4", createLayout())
 {
     static_assert (kMaxParams >= 128, "room for every parameter");
     jassert ((int) paramDefs().size() <= kMaxParams);
@@ -98,7 +91,9 @@ LumnAudioProcessor::LumnAudioProcessor()
     for (auto& a : ccMap) a.store (-1);
     resetMacros();
     refreshUserPresets();
-    if (isInstrument()) setBuiltinNow (0);   // the instrument starts with a sound to play
+    (void) readParams();   // sets up its lookups here, not on the audio thread
+    loadPreset (0);   // starts on the first preset, with its sound
+    undoStack.clear();
     startTimerHz (60);
 }
 
@@ -112,16 +107,14 @@ bool LumnAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) con
 {
     const auto out = layouts.getMainOutputChannelSet();
     const bool outOk = out == juce::AudioChannelSet::mono() || out == juce::AudioChannelSet::stereo();
-    if (isInstrument()) return outOk && layouts.inputBuses.isEmpty();
-    const auto in = layouts.getMainInputChannelSet();
-    const bool inOk = in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo();
-    return outOk && inOk && in.size() <= out.size();
+    return outOk && layouts.getMainInputChannelSet().isDisabled();
 }
 
 void LumnAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     engine.prepare (sampleRate, std::max (32, samplesPerBlock));
     takes.prepare (sampleRate);
+    monoScratch.setSize (2, std::max (32, samplesPerBlock));
     keyboardState.reset();
 }
 
@@ -133,7 +126,7 @@ EngineParams LumnAudioProcessor::readParams() const
     const size_t np = std::min (defs.size(), (size_t) kMaxParams);
     std::array<float, kMaxParams> val, off;
     for (size_t k = 0; k < np; ++k) { val[k] = rawByIndex[k]->load (std::memory_order_relaxed); off[k] = 0.0f; }
-    bool anyMacro = false;
+    bool anyOff = false;
     for (int k = 0; k < kNumMacros; ++k)
     {
         const int mi = macroParamIndex[(size_t) k];
@@ -144,10 +137,40 @@ EngineParams LumnAudioProcessor::readParams() const
             const int idx = slot.param.load (std::memory_order_relaxed);
             if (idx < 0 || idx >= (int) np) continue;
             off[(size_t) idx] += slot.depth.load (std::memory_order_relaxed) * mv;
-            anyMacro = true;
+            anyOff = true;
         }
     }
-    if (anyMacro)
+    // SIMPLE: each big knob pushes its three controls from where they are set, either way
+    // (the indexes are looked up once, so the audio thread never searches by name)
+    struct SimpleIndex { int engine; std::array<int, kNumSimple> knob; std::array<std::array<std::array<int, 3>, kNumSimple>, 2> route; };
+    static const SimpleIndex si = []
+    {
+        SimpleIndex x {};
+        x.engine = paramIndex ("engine");
+        for (int k = 0; k < kNumSimple; ++k)
+        {
+            x.knob[(size_t) k] = paramIndex (simpleId (k));
+            for (int e = 0; e < 2; ++e)
+                for (int r = 0; r < 3; ++r) x.route[(size_t) e][(size_t) k][(size_t) r] = paramIndex (simpleRoutes (k, e)[(size_t) r].param);
+        }
+        return x;
+    }();
+    const int engineNow = juce::jlimit (0, 1, (int) std::lround (val[(size_t) si.engine]));
+    for (int k = 0; k < kNumSimple; ++k)
+    {
+        const float sv = val[(size_t) si.knob[(size_t) k]] * 0.01f;
+        if (std::abs (sv) < 1.0e-4f) continue;
+        const auto& routes = simpleRoutes (k, engineNow);
+        for (int ri = 0; ri < 3; ++ri)
+        {
+            const auto& r = routes[(size_t) ri];
+            const int idx = si.route[(size_t) engineNow][(size_t) k][(size_t) ri];
+            if (idx < 0) continue;
+            off[(size_t) idx] += r.depth * sv;
+            anyOff = true;
+        }
+    }
+    if (anyOff)
         for (size_t k = 0; k < np; ++k)
             if (std::abs (off[k]) > 1.0e-7f)
             {
@@ -158,22 +181,21 @@ EngineParams LumnAudioProcessor::readParams() const
     auto b = [&v] (const std::string& id) { return v (id) > 0.5f; };
     auto i = [&v] (const std::string& id) { return (int) std::lround (v (id)); };
     EngineParams e;
-    e.source = i ("source");
-    e.freeze = b ("freeze");
-    e.sizeMs = v ("grain_size"); e.density = v ("density"); e.sprayMs = v ("spray"); e.position = v ("position") * 0.01f;
-    e.shape = i ("shape"); e.scan = i ("scan");
-    e.pitchSt = v ("pitch"); e.driftCt = v ("drift"); e.reverse = v ("reverse") * 0.01f;
-    for (int k = 0; k < kNumLayers; ++k) e.layers[(size_t) k] = b (layerId (k));
-    e.snap = i ("snap");
-    e.mix = v ("mix") * 0.01f; e.tone = v ("tone") * 0.01f; e.bloom = v ("bloom") * 0.01f; e.width = v ("width") * 0.01f;
-    e.inDb = v ("in_gain"); e.outDb = v ("out_gain");
-    e.riseBarsIndex = i ("rise_bars"); e.go = b ("rise_go");
-    e.keys = b ("keys"); e.releaseS = v ("release");
-    e.stop = b ("stop"); e.follow = b ("follow");
-    // 0.3.0
-    e.playMode = i ("play_mode"); e.speed = v ("speed") * 0.01f; e.loopLen = v ("loop_len") * 0.01f;
-    e.attackS = v ("attack"); e.decayS = v ("decay"); e.sustain = v ("sustain") * 0.01f;
-    e.filterType = i ("filter_type"); e.cutoffHz = v ("cutoff"); e.resonance = v ("resonance") * 0.01f;
+    e.engine = i ("engine");
+    e.voices = i ("voices");
+    e.outDb = v ("out_gain") + v ("level");
+    e.position = v ("position") * 0.01f; e.scan = v ("scan") * 0.01f; e.scanRate = i ("scan_rate");
+    e.formantSt = v ("formant"); e.grainCycles = v ("grain");
+    e.padSpeed = v ("pad_speed") * 0.01f; e.padSizeMs = v ("pad_size"); e.padJitter = v ("pad_jitter") * 0.01f;
+    for (int k = 0; k < kNumOctaves; ++k) e.oct[(size_t) k] = b (octaveId (k));
+    e.layers = v ("layers") * 0.01f;
+    e.unison = i ("unison"); e.detuneCt = v ("detune"); e.drift = v ("drift") * 0.01f; e.glideMs = v ("glide");
+    e.keysMode = i ("keys_mode");
+    e.fm = v ("fm") * 0.01f; e.fmRatio = fmRatioValue (i ("fm_ratio")); e.chaos = v ("chaos") * 0.01f; e.noise = v ("noise") * 0.01f;
+    e.attackS = v ("attack"); e.decayS = v ("decay"); e.sustain = v ("sustain") * 0.01f; e.releaseS = v ("release");
+    e.filterType = i ("filter_type"); e.cutoffHz = v ("cutoff"); e.resonance = v ("resonance") * 0.01f; e.filterEnv = v ("filter_env") * 0.01f;
+    e.drive = v ("drive") * 0.01f; e.chorus = v ("chorus") * 0.01f; e.delay = v ("delay") * 0.01f; e.reverb = v ("reverb") * 0.01f;
+    e.shimmer = v ("shimmer") * 0.01f; e.width = v ("width") * 0.01f; e.delayTime = i ("delay_time");
     for (int k = 0; k < kNumLfos; ++k)
     {
         const auto n = "lfo" + std::to_string (k + 1);
@@ -185,28 +207,14 @@ EngineParams LumnAudioProcessor::readParams() const
         e.mod[(size_t) k] = { i (n + "_src"), i (n + "_dst"), v (n + "_amt") * 0.01f };
     }
     e.mpe = b ("mpe"); e.bendRange = bendRangeSemis (i ("bend_range"));
-    if (isInstrument())
-    {
-        // the instrument always plays its sound from your notes, and has no input
-        e.source = 1;
-        e.keys = true;
-        e.inDb = 0.0f;
-        e.freeze = false;
-    }
+    e.rootNote = rootOverride.load (std::memory_order_relaxed);
     return e;
 }
 
 void LumnAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
-    const int ins = getTotalNumInputChannels(), outs = getTotalNumOutputChannels();
-    if (isInstrument()) buffer.clear();   // no input: the instrument makes all of its sound
-    else
-    {
-        // a mono input into a stereo output: copy the left side across so the cloud hears both
-        if (ins == 1 && outs > 1) buffer.copyFrom (1, 0, buffer, 0, 0, buffer.getNumSamples());
-        for (int c = std::max (ins, ins == 1 && outs > 1 ? 2 : ins); c < outs; ++c) buffer.clear (c, 0, buffer.getNumSamples());
-    }
+    buffer.clear();
 
     Transport t;
     if (auto* ph = getPlayHead())
@@ -222,12 +230,20 @@ void LumnAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     keyboardState.processNextMidiBuffer (midi, 0, buffer.getNumSamples(), true);   // the drop-down keyboard's notes
     const auto ep = readParams();
     int hitAt = -1, hitNote = -1;
-    if (ep.keys)
-        for (const auto meta : midi)
-            if (meta.getMessage().isNoteOn()) { hitAt = meta.samplePosition; hitNote = meta.getMessage().getNoteNumber(); break; }
-    engine.process (buffer, ep, t, &midi);
-    // DRAG: with KEYS a take starts on your first note, without it on the first sound out of silence
-    takes.process (buffer, hitAt, hitNote, ep.keys && engine.shownEnv.load() > 0.001f, ! ep.keys);
+    for (const auto meta : midi)
+        if (meta.getMessage().isNoteOn()) { hitAt = meta.samplePosition; hitNote = meta.getMessage().getNoteNumber(); break; }
+    if (buffer.getNumChannels() >= 2) engine.process (buffer, ep, t, &midi);
+    else
+    {
+        // a mono output: render in stereo and fold it down
+        monoScratch.setSize (2, buffer.getNumSamples(), false, false, true);
+        engine.process (monoScratch, ep, t, &midi);
+        buffer.copyFrom (0, 0, monoScratch, 0, 0, buffer.getNumSamples());
+        buffer.addFrom (0, 0, monoScratch, 1, 0, buffer.getNumSamples());
+        buffer.applyGain (0, 0, buffer.getNumSamples(), 0.5f);
+    }
+    // DRAG: a take starts on your first note
+    takes.process (buffer, hitAt, hitNote, engine.anyVoiceActive(), false);
     midi.clear();
 }
 
@@ -502,6 +518,7 @@ LumnAudioProcessor::UndoEntry LumnAudioProcessor::currentEntry (bool withSample)
         e.sample = engine.getSample();
         e.samplePath = apvts.state.getProperty ("samplePath").toString();
         e.builtin = getBuiltin();
+        e.root = rootOverride.load();
     }
     return e;
 }
@@ -517,6 +534,7 @@ void LumnAudioProcessor::restore (const UndoEntry& e)
         else apvts.state.setProperty ("samplePath", e.samplePath, nullptr);
         if (e.builtin < 0) apvts.state.removeProperty ("builtin", nullptr);
         else apvts.state.setProperty ("builtin", e.builtin, nullptr);
+        setRootNote (e.root);
     }
 }
 
@@ -587,25 +605,36 @@ void LumnAudioProcessor::loadPreset (int index)
 {
     if (index < 0 || index >= (int) presets.size()) return;
     const auto& pr = presets[(size_t) index];
-    const auto before = captureValues();
-    const auto beforeName = getPresetName();
+    // a preset is a sound and its settings, so undo brings back both
+    auto before = currentEntry (true);
     if (pr.factoryIndex >= 0)
     {
+        const auto& fp = factoryPresets()[(size_t) pr.factoryIndex];
         resetMacros();   // the factory sounds use the standard macros
-        applyPresetValues (factoryPresets()[(size_t) pr.factoryIndex].values);
+        if (getBuiltin() != fp.sound) setBuiltinNow (fp.sound);
+        setRootNote (-1.0f);
+        applyPresetValues (fp.values);
     }
     else if (auto xml = juce::XmlDocument::parse (pr.file))
     {
-        // your macros travel inside your preset (presets saved before 0.3 get the standard ones)
+        // your macros and your sound travel inside your preset
         if (auto* me = xml->getChildByName ("MACROS")) loadMacroTree (juce::ValueTree::fromXml (*me));
         else resetMacros();
+        const int bi = xml->getIntAttribute ("builtin", -1);
+        const juce::File f (xml->getStringAttribute ("file"));
+        if (bi >= 0) { if (getBuiltin() != bi) setBuiltinNow (bi); }
+        else if (f.existsAsFile() && f.getFullPathName() != apvts.state.getProperty ("samplePath").toString()) loadSample (f, false);
+        setRootNote ((float) xml->getDoubleAttribute ("root", -1.0));
         Pairs vals;
         for (auto* e : xml->getChildWithTagNameIterator ("PARAM"))
             vals.emplace_back (e->getStringAttribute ("id").toStdString(), (float) e->getDoubleAttribute ("value"));
         applyPresetValues (vals);
     }
     apvts.state.setProperty ("presetName", pr.name, nullptr);
-    pushUndo (before, beforeName);
+    before.name = before.name.isNotEmpty() ? before.name : juce::String ("Init");
+    undoStack.push_back (std::move (before));
+    if (undoStack.size() > 64) undoStack.erase (undoStack.begin());
+    redoStack.clear();
 }
 
 void LumnAudioProcessor::stepPreset (int delta)
@@ -625,9 +654,12 @@ juce::String LumnAudioProcessor::saveUserPreset (const juce::String& rawName)
     if (! folder.createDirectory()) return "Couldn't create the preset folder " + folder.getFullPathName();
     juce::XmlElement xml ("LumnPreset");
     xml.setAttribute ("name", name);
-    const int mood = getActiveMood();
-    xml.setAttribute ("tag", mood >= 0 ? "YOUR " + juce::String (moodName (mood)) : juce::String ("YOUR TEXTURE"));
+    const int group = getSoundGroup();
+    xml.setAttribute ("tag", group >= 0 ? "YOUR " + juce::String (groupName (group)).dropLastCharacters (1) : juce::String ("YOUR SOUND"));
     xml.setAttribute ("version", JucePlugin_VersionString);
+    if (getBuiltin() >= 0) xml.setAttribute ("builtin", getBuiltin());
+    else if (apvts.state.hasProperty ("samplePath")) xml.setAttribute ("file", apvts.state.getProperty ("samplePath").toString());
+    if (! isRootAuto()) xml.setAttribute ("root", (double) rootOverride.load());
     for (const auto& d : paramDefs())
     {
         if (isAction (d.id) || isSession (d.id)) continue;
@@ -645,18 +677,20 @@ juce::String LumnAudioProcessor::saveUserPreset (const juce::String& rawName)
 
 void LumnAudioProcessor::dicePreset()
 {
-    // a random factory preset as a starting point, then the grain knobs nudged and now and then a layer flipped
-    const auto before = captureValues();
-    const auto beforeName = getPresetName();
+    // a random factory preset from the same group as the sound now (any group for your own file), keeping your
+    // sound, then the colour knobs nudged and now and then an octave layer flipped
+    const auto before = currentEntry (false);
     const auto& f = factoryPresets();
+    const int group = getSoundGroup();
     std::vector<int> pool;
-    for (int i = 1; i < (int) f.size(); ++i)
-        if (juce::String (f[(size_t) i].name) != getPresetName()) pool.push_back (i);
+    for (int i = 0; i < (int) f.size(); ++i)
+        if (juce::String (f[(size_t) i].name) != getPresetName() && (group < 0 || groupIndex (f[(size_t) i].category) == group))
+            pool.push_back (i);
     if (pool.empty()) return;
     const int pick = pool[(size_t) random.nextInt ((int) pool.size())];
     applyPresetValues (f[(size_t) pick].values);
     applyingBulk = true;
-    static const char* nudged[] = { "grain_size", "density", "spray", "position", "drift", "reverse", "bloom", "tone", "width" };
+    static const char* nudged[] = { "position", "scan", "formant", "pad_size", "pad_jitter", "detune", "cutoff", "chorus", "reverb", "width" };
     for (auto* id : nudged)
     {
         const auto* d = findDef (id);
@@ -665,38 +699,14 @@ void LumnAudioProcessor::dicePreset()
         const float norm = juce::jlimit (0.0f, 1.0f, param->getValue() + 0.15f * (random.nextFloat() * 2.0f - 1.0f));
         setParamPlain (id, juce::jlimit (d->min, d->max, param->convertFrom0to1 (norm)));
     }
-    if (random.nextFloat() < 0.5f)
+    if (random.nextFloat() < 0.4f)
     {
-        const int k = random.nextInt (kNumLayers);
-        setParamPlain (layerId (k), p (layerId (k))->load() > 0.5f ? 0.0f : 1.0f);
+        const int k = random.nextInt (kNumOctaves);
+        setParamPlain (octaveId (k), p (octaveId (k))->load() > 0.5f ? 0.0f : 1.0f);
     }
     applyingBulk = false;
     apvts.state.setProperty ("presetName", juce::String ("DICE from ") + f[(size_t) pick].name, nullptr);
-    pushUndo (before, beforeName);
-}
-
-//==============================================================================
-void LumnAudioProcessor::applyMood (int m)
-{
-    const auto before = captureValues();
-    const auto beforeName = getPresetName();
-    applyingBulk = true;
-    for (const auto& [id, val] : moodValues (m))
-        if (std::abs (p (id)->load() - val) > 1.0e-6f) setParamPlain (id, val);
-    applyingBulk = false;
-    pushUndo (before, beforeName);
-}
-
-int LumnAudioProcessor::getActiveMood() const
-{
-    for (int m = 0; m < kNumMoods; ++m)
-    {
-        bool all = true;
-        for (const auto& [id, val] : moodValues (m))
-            if (std::abs (p (id)->load() - val) > 0.01f) { all = false; break; }
-        if (all) return m;
-    }
-    return -1;
+    pushUndo (before.values, before.name);
 }
 
 //==============================================================================
@@ -766,7 +776,7 @@ void LumnAudioProcessor::setSample (std::shared_ptr<const SampleData> s)
     engine.setSample (std::move (s));
 }
 
-juce::String LumnAudioProcessor::loadSample (const juce::File& file, bool switchToSample)
+juce::String LumnAudioProcessor::loadSample (const juce::File& file, bool asUndoStep)
 {
     if (! file.existsAsFile()) return "Couldn't find " + file.getFileName();
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
@@ -780,42 +790,38 @@ juce::String LumnAudioProcessor::loadSample (const juce::File& file, bool switch
     sd->audio.setSize (2, len);
     reader->read (&sd->audio, 0, len, 0, true, true);
     if (reader->numChannels < 2) sd->audio.copyFrom (1, 0, sd->audio, 0, 0, len);
+    finishSample (*sd);   // a gentle level match and the picture on the cloud
+    const float found = detectRootNote (*sd);
+    sd->rootNote = found >= 0.0f ? found : 60.0f;
 
-    // gentle level match, so a quiet file still makes a cloud
-    const float peak = sd->audio.getMagnitude (0, len);
-    if (peak > 1.0e-4f && peak < 0.4f) sd->audio.applyGain (0.4f / peak);
-
-    sd->overview.assign ((size_t) Engine::kOverviewBins, 0.0f);
-    const int per = std::max (1, len / Engine::kOverviewBins);
-    for (int b = 0; b < Engine::kOverviewBins; ++b)
+    const auto before = currentEntry (true);
+    setSample (sd);
+    apvts.state.setProperty ("samplePath", file.getFullPathName(), nullptr);
+    apvts.state.removeProperty ("builtin", nullptr);
+    if (asUndoStep)
     {
-        const int s0 = b * per;
-        if (s0 >= len) break;
-        const int n = std::min (per, len - s0);
-        sd->overview[(size_t) b] = std::max (sd->audio.getMagnitude (0, s0, n), sd->audio.getMagnitude (1, s0, n));
-    }
-
-    if (switchToSample)
-    {
-        // loading from the screen is one undo step, sound and SOURCE together
-        const auto before = currentEntry (true);
-        setSample (sd);
-        apvts.state.setProperty ("samplePath", file.getFullPathName(), nullptr);
-        apvts.state.removeProperty ("builtin", nullptr);
-        applyingBulk = true;
-        if (p ("source")->load() < 0.5f) setParamPlain ("source", 1.0f);
-        applyingBulk = false;
+        setRootNote (-1.0f);   // a new file finds its own root
         undoStack.push_back (before);
         if (undoStack.size() > 64) undoStack.erase (undoStack.begin());
         redoStack.clear();
     }
-    else
-    {
-        setSample (sd);
-        apvts.state.setProperty ("samplePath", file.getFullPathName(), nullptr);
-        apvts.state.removeProperty ("builtin", nullptr);
-    }
     return {};
+}
+
+float LumnAudioProcessor::getRootNote() const
+{
+    const float o = rootOverride.load();
+    if (o >= 0.0f) return o;
+    auto s = engine.getSample();
+    return s != nullptr ? s->rootNote : 60.0f;
+}
+
+void LumnAudioProcessor::setRootNote (float note)
+{
+    if (note < 0.0f) { rootOverride.store (-1.0f); apvts.state.removeProperty ("root", nullptr); return; }
+    note = juce::jlimit (0.0f, 127.0f, std::round (note));
+    rootOverride.store (note);
+    apvts.state.setProperty ("root", note, nullptr);
 }
 
 void LumnAudioProcessor::setBuiltinNow (int i)
@@ -828,12 +834,10 @@ void LumnAudioProcessor::setBuiltinNow (int i)
 
 void LumnAudioProcessor::selectBuiltin (int i)
 {
-    // like loading a file: one undo step, sound and SOURCE together
+    // like loading a file: one undo step
     const auto before = currentEntry (true);
     setBuiltinNow (i);
-    applyingBulk = true;
-    if (p ("source")->load() < 0.5f) setParamPlain ("source", 1.0f);
-    applyingBulk = false;
+    setRootNote (-1.0f);
     undoStack.push_back (before);
     if (undoStack.size() > 64) undoStack.erase (undoStack.begin());
     redoStack.clear();
@@ -852,10 +856,6 @@ void LumnAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     state.setProperty ("pluginVersion", JucePlugin_VersionString, nullptr);
-    // FREEZE and GO are moments, so a session opens listening and with no rise under way
-    for (auto c : state)
-        if (c.hasType ("PARAM") && (c.getProperty ("id").toString() == "freeze" || c.getProperty ("id").toString() == "rise_go"))
-            c.setProperty ("value", 0.0f, nullptr);
     state.removeChild (state.getChildWithName ("MIDIMAP"), nullptr);
     state.appendChild (midiMapTree(), nullptr);   // your MIDI learn travels with the Live set
     state.removeChild (state.getChildWithName ("MACROS"), nullptr);
@@ -875,9 +875,8 @@ void LumnAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
             if (map.isValid()) tree.removeChild (map, nullptr);
             const auto mac = tree.getChildWithName ("MACROS");
             if (mac.isValid()) { loadMacroTree (mac); tree.removeChild (mac, nullptr); }
-            else resetMacros();   // a set from before 0.3: the standard macros, all at 0, so it sounds as it did
-            // a control the set doesn't know about (it was saved by an older LUMN) starts at its default,
-            // not wherever it was before, so the set sounds as it did when it was saved
+            else resetMacros();
+            // a control the set doesn't know about starts at its default, not wherever it was before
             for (const auto& d : paramDefs())
                 if (! tree.getChildWithProperty ("id", juce::String (d.id)).isValid())
                 {
@@ -890,10 +889,12 @@ void LumnAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
             undoStack.clear(); redoStack.clear();
             const juce::File f (apvts.state.getProperty ("samplePath").toString());
             const int bi = getBuiltin();
+            const float root = apvts.state.hasProperty ("root") ? (float) apvts.state.getProperty ("root") : -1.0f;
             if (f.existsAsFile()) loadSample (f, false);
             else if (bi >= 0) setBuiltinNow (bi);
-            else if (isInstrument() && ! apvts.state.hasProperty ("samplePath")) setBuiltinNow (0);
-            else setSample (nullptr);   // a set saved with no sound (or a cleared one) opens with none
+            else if (! apvts.state.hasProperty ("samplePath")) setBuiltinNow (0);
+            else setSample (nullptr);   // a file that has gone missing: no sound until you load it again
+            setRootNote (root);
         }
 }
 
@@ -902,7 +903,7 @@ void LumnAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 bool LumnAudioProcessor::canAssignToMacro (const std::string& id)
 {
     const auto* d = findDef (id);
-    return d != nullptr && d->kind == ParamDef::Float && ! isMacroId (id) && id != "in_gain" && id != "out_gain";
+    return d != nullptr && d->kind == ParamDef::Float && ! isMacroId (id) && ! isSimpleId (id) && id != "out_gain" && id != "level";
 }
 
 std::vector<LumnAudioProcessor::MacroTarget> LumnAudioProcessor::macroTargets (int m) const
@@ -985,11 +986,11 @@ void LumnAudioProcessor::loadMacroTree (const juce::ValueTree& t)
 void LumnAudioProcessor::resetMacros()
 {
     for (auto& mm : macros) for (auto& sl : mm) { sl.param = -1; sl.depth = 0.0f; }
-    // the standard set: 1 blur, 2 space, 3 swarm, 4 tone. At 0 a macro changes nothing.
-    assignMacro (0, "spray", 0.4f);   assignMacro (0, "drift", 0.4f);    assignMacro (0, "grain_size", 0.25f);
-    assignMacro (1, "bloom", 0.45f);  assignMacro (1, "width", 0.3f);    assignMacro (1, "mix", 0.2f);
-    assignMacro (2, "density", 0.45f); assignMacro (2, "reverse", 0.3f);
-    assignMacro (3, "tone", 0.5f);    assignMacro (3, "cutoff", 0.4f);
+    // the standard set: 1 bright, 2 move, 3 wide, 4 wash. At 0 a macro changes nothing.
+    assignMacro (0, "cutoff", 0.4f);   assignMacro (0, "formant", 0.2f);  assignMacro (0, "filter_env", 0.3f);
+    assignMacro (1, "scan", 0.4f);     assignMacro (1, "pad_speed", 0.25f); assignMacro (1, "drift", 0.35f);
+    assignMacro (2, "detune", 0.4f);   assignMacro (2, "chorus", 0.4f);   assignMacro (2, "width", 0.2f);
+    assignMacro (3, "reverb", 0.45f);  assignMacro (3, "delay", 0.35f);   assignMacro (3, "shimmer", 0.4f);
     ++macroChanges;
 }
 

@@ -12,9 +12,6 @@ class LumnAudioProcessor final : public juce::AudioProcessor,
                                  private juce::Timer
 {
 public:
-    /** LUMN comes as two plugins from one code: the effect (on a track's sound) and LUMN Instrument (played from MIDI). */
-    static constexpr bool isInstrument() { return JucePlugin_IsSynth != 0; }
-
     LumnAudioProcessor();
     ~LumnAudioProcessor() override;
 
@@ -28,7 +25,7 @@ public:
     bool hasEditor() const override { return true; }
 
     const juce::String getName() const override { return JucePlugin_Name; }
-    bool acceptsMidi() const override { return true; }   // the effect hears notes in KEYS mode, the instrument always
+    bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 6.0; }
@@ -46,10 +43,7 @@ public:
     lumn::Engine& getEngine() { return engine; }
 
     float getPlain (const std::string& id) const { return paramMap.at (id)->load(); }
-    /** SAMPLE mode is on (the instrument always plays its sound). */
-    bool inSampleMode() const { return isInstrument() || getPlain ("source") > 0.5f; }
-    /** KEYS is on (the instrument always plays from your notes). */
-    bool keysOn() const { return isInstrument() || getPlain ("keys") > 0.5f; }
+    int getEngineMode() const { return (int) std::lround (getPlain ("engine")); }
     /** Sets a parameter as one complete move (the host sees it, undo records it). */
     void setParamPlain (const juce::String& id, float plain);
 
@@ -67,11 +61,6 @@ public:
     int getPresetIndex() const;
     static juce::File presetFolder();
 
-    // ---- moods: one tap sets the cloud for a job, as one undo step
-    void applyMood (int m);
-    /** The mood whose settings match what you have now, or -1. */
-    int getActiveMood() const;
-
     // ---- snapshots A to D
     int getActiveSnapshot() const { return juce::jlimit (0, 3, (int) apvts.state.getProperty ("snapshot", 0)); }
     bool snapshotHasData (int i) const;
@@ -84,11 +73,16 @@ public:
     void undo();
     void redo();
 
-    // ---- SAMPLE mode
-    /** Loads a sound file for SAMPLE mode and switches to it. Returns an empty string, or what went wrong. */
-    juce::String loadSample (const juce::File& file, bool switchToSample = true);
-    /** Unloads SAMPLE mode's sound, so SAMPLE goes quiet. One undo step; the set saves it cleared. */
+    // ---- the sound LUMN plays: a built-in or a file of your own
+    /** Loads a sound file of your own. One undo step (unless asUndoStep is false). Returns an empty string, or what went wrong. */
+    juce::String loadSample (const juce::File& file, bool asUndoStep = true);
+    /** Unloads the sound, so LUMN goes quiet. One undo step; the set saves it cleared. */
     void clearSample();
+    /** The note the sound plays as it is (PAD tunes from it): found by itself for a file, or set with the ROOT nudge. */
+    float getRootNote() const;
+    bool isRootAuto() const { return rootOverride.load() < 0.0f; }
+    /** Sets the root by hand (rounded to a note), or back to AUTO with a negative value. */
+    void setRootNote (float note);
     bool hasSample() const { return engine.getSample() != nullptr; }
     juce::String getSampleName() const { auto s = engine.getSample(); return s ? s->name : juce::String(); }
     juce::AudioFormatManager& getFormats() { return formats; }
@@ -98,16 +92,21 @@ public:
     void setLatch (bool b) { apvts.state.setProperty ("uiLatch", b, nullptr); }
     int getView() const { return juce::jlimit (0, 1, (int) apvts.state.getProperty ("uiView", 0)); }
     void setView (int v) { apvts.state.setProperty ("uiView", juce::jlimit (0, 1, v), nullptr); }
+    /** SIMPLE (0) or FULL (1). */
+    int getPage() const { return juce::jlimit (0, 1, (int) apvts.state.getProperty ("uiPage", 0)); }
+    void setPage (int v) { apvts.state.setProperty ("uiPage", juce::jlimit (0, 1, v), nullptr); }
     bool getKeyboardOpen() const { return (bool) apvts.state.getProperty ("uiKeyboard", false); }
     void setKeyboardOpen (bool b) { apvts.state.setProperty ("uiKeyboard", b, nullptr); }
     int getMotionTab() const { return juce::jlimit (0, 1, (int) apvts.state.getProperty ("uiMotion", 0)); }
     void setMotionTab (int t) { apvts.state.setProperty ("uiMotion", juce::jlimit (0, 1, t), nullptr); }
 
     // ---- built-in sounds (made in code, see dsp/Builtins.h)
-    /** Plays built-in sound i in SAMPLE mode. One undo step, like loading a file. */
+    /** Plays built-in sound i. One undo step, like loading a file. */
     void selectBuiltin (int i);
     /** The built-in that is loaded, or -1 for a file or nothing. */
     int getBuiltin() const { return apvts.state.hasProperty ("builtin") ? (int) apvts.state.getProperty ("builtin") : -1; }
+    /** The group of the sound playing (0 PADS .. 5 PULSES), or -1 for your own file. */
+    int getSoundGroup() const { const int b = getBuiltin(); return b >= 0 ? lumn::builtinGroup (b) : -1; }
 
     // ---- the drop-down keyboard: its notes reach LUMN as if they came from your MIDI keys
     juce::MidiKeyboardState& getKeyboardState() { return keyboardState; }
@@ -120,8 +119,7 @@ public:
 
     // ---- playing live, so the host records it as automation
     /** Moves a parameter the way a hand on a controller does: the host sees a touch (begin, move, end), so Live,
-        Logic and Reason write it as automation while you record. FREEZE's touch stays open while it is on.
-        Message thread only. */
+        Logic and Reason write it as automation while you record. Message thread only. */
     void touchParam (const std::string& id, float value01);
     /** Ends every open touch (the host stops writing). */
     void releaseTouches();
@@ -196,6 +194,7 @@ private:
         std::shared_ptr<const lumn::SampleData> sample;
         juce::String samplePath;
         int builtin = -1;
+        float root = -1.0f;
     };
     void restore (const UndoEntry& e);
     UndoEntry currentEntry (bool withSample) const;
@@ -230,9 +229,11 @@ private:
     std::array<std::array<MacroSlot, lumn::kMacroSlots>, lumn::kNumMacros> macros;
     std::array<int, lumn::kNumMacros> macroParamIndex {};
     std::atomic<int> macroChanges { 0 };
+    std::atomic<float> rootOverride { -1.0f };   // -1: the sound's own root
     std::vector<std::atomic<float>*> rawByIndex;   // in paramDefs() order
 
     juce::MidiKeyboardState keyboardState;
+    juce::AudioBuffer<float> monoScratch;
     lumn::TakeRecorder takes;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LumnAudioProcessor)

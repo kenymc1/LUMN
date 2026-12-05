@@ -53,18 +53,13 @@ fi
 "$CMAKE" --build "$WORK/build" --config Release --parallel "$JOBS" || fail "the build failed (see the messages above)."
 
 ART="$WORK/build/LUMN_artefacts/Release"
-IART="$WORK/build/LUMNInstrument_artefacts/Release"
 say_step "Installing"
 mkdir -p "$HOME/Library/Audio/Plug-Ins/VST3" "$HOME/Library/Audio/Plug-Ins/Components" "$HOME/Applications"
-rm -rf "$HOME/Library/Audio/Plug-Ins/VST3/LUMN.vst3" "$HOME/Library/Audio/Plug-Ins/Components/LUMN.component" "$HOME/Applications/LUMN.app" \
-       "$HOME/Library/Audio/Plug-Ins/VST3/LUMN Instrument.vst3" "$HOME/Library/Audio/Plug-Ins/Components/LUMN Instrument.component"
+rm -rf "$HOME/Library/Audio/Plug-Ins/VST3/LUMN.vst3" "$HOME/Library/Audio/Plug-Ins/Components/LUMN.component" "$HOME/Applications/LUMN.app"
 cp -R "$ART/VST3/LUMN.vst3"      "$HOME/Library/Audio/Plug-Ins/VST3/"
 cp -R "$ART/AU/LUMN.component"   "$HOME/Library/Audio/Plug-Ins/Components/"
 cp -R "$ART/Standalone/LUMN.app" "$HOME/Applications/"
-cp -R "$IART/VST3/LUMN Instrument.vst3"    "$HOME/Library/Audio/Plug-Ins/VST3/"
-cp -R "$IART/AU/LUMN Instrument.component" "$HOME/Library/Audio/Plug-Ins/Components/"
-for b in "$HOME/Library/Audio/Plug-Ins/VST3/LUMN.vst3" "$HOME/Library/Audio/Plug-Ins/Components/LUMN.component" "$HOME/Applications/LUMN.app" \
-         "$HOME/Library/Audio/Plug-Ins/VST3/LUMN Instrument.vst3" "$HOME/Library/Audio/Plug-Ins/Components/LUMN Instrument.component"; do
+for b in "$HOME/Library/Audio/Plug-Ins/VST3/LUMN.vst3" "$HOME/Library/Audio/Plug-Ins/Components/LUMN.component" "$HOME/Applications/LUMN.app"; do
   codesign --force --deep --sign - "$b" >/dev/null 2>&1 || true
 done
 killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true
@@ -76,10 +71,9 @@ LUMN $VERSION is installed:
   VST3:        ~/Library/Audio/Plug-Ins/VST3/LUMN.vst3
   Audio Unit:  ~/Library/Audio/Plug-Ins/Components/LUMN.component
   App:         ~/Applications/LUMN.app
-  Instrument:  ~/Library/Audio/Plug-Ins/VST3/LUMN Instrument.vst3 (and its Audio Unit)
 
 In Ableton Live: Settings > Plug-Ins > turn on "Use VST3 Plug-in System Folders", then click Rescan.
-LUMN appears under Plug-Ins > VST3 > McEastlandAudio. Put LUMN Instrument on a MIDI track to play it from your keys.
+LUMN appears under Plug-Ins > VST3 > McEastlandAudio. Put it on a MIDI track and play it from your keys.
 If Live was open while you updated, close it and open it again so it loads the new version.
 
 Press Return to close.
