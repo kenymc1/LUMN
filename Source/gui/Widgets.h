@@ -7,7 +7,7 @@ namespace lumn::ui
 using APVTS = juce::AudioProcessorValueTreeState;
 const ParamDef& def (const std::string& id);
 
-/** The right-click menu every control shares: MIDI Learn, Forget MIDI, Cancel. */
+/** The right-click menu every control shares: MIDI Learn, Forget MIDI, Cancel, Assign to Macro. */
 void showMidiMenu (juce::Component& from, const std::string& paramId);
 /** True for a right-click (or ctrl-click on a Mac), which opens the MIDI menu instead of moving the control. */
 inline bool isMenuClick (const juce::MouseEvent& e) { return e.mods.isPopupMenu(); }
@@ -40,11 +40,12 @@ private:
 };
 
 /** A rotary knob bound to one parameter: title above, value below. */
-class Knob : public juce::Component, public juce::SettableTooltipClient
+class Knob : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
     Knob (APVTS& s, const std::string& paramId, juce::String title = {});
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
 
     /** Text under the knob; defaults to the parameter's own text. */
@@ -58,7 +59,11 @@ public:
 private:
     juce::String title;
     juce::RangedAudioParameter* param;
+    APVTS& state;
     std::unique_ptr<APVTS::SliderAttachment> attach;
+    void timerCallback() override;
+    int shownMacro = -1;
+    float shownMod = -1.0f;
 };
 
 /** A switch bound to an on/off parameter. */

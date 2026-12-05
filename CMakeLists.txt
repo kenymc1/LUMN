@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(LUMN VERSION 0.2.2 LANGUAGES C CXX)
+project(LUMN VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,7 +25,7 @@ else()
     FetchContent_MakeAvailable(JUCE)
 endif()
 
-set(LUMN_DSP_SOURCES Source/dsp/Engine.cpp)
+set(LUMN_DSP_SOURCES Source/dsp/Engine.cpp Source/dsp/Builtins.cpp)
 
 if(LUMN_BUILD_PLUGIN)
     set(LUMN_FORMATS VST3 Standalone)
@@ -53,6 +53,30 @@ if(LUMN_BUILD_PLUGIN)
         ICON_SMALL Resources/icon/LUMN-icon-256.png
         COPY_PLUGIN_AFTER_BUILD FALSE)
 
+    # LUMN Instrument: the same code built as a synth for a MIDI track. It plays a built-in sound or a file of your own
+    # from your notes. No standalone app: the effect's app already plays from your keys.
+    set(LUMN_INST_FORMATS VST3)
+    if(APPLE)
+        list(APPEND LUMN_INST_FORMATS AU)
+    endif()
+    juce_add_plugin(LUMNInstrument
+        PRODUCT_NAME "LUMN Instrument"
+        COMPANY_NAME "McEastlandAudio"
+        BUNDLE_ID com.mceastlandaudio.lumninstrument
+        PLUGIN_MANUFACTURER_CODE McEm
+        PLUGIN_CODE LumI
+        FORMATS ${LUMN_INST_FORMATS}
+        IS_SYNTH TRUE
+        NEEDS_MIDI_INPUT TRUE
+        NEEDS_MIDI_OUTPUT FALSE
+        IS_MIDI_EFFECT FALSE
+        EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+        VST3_CATEGORIES Instrument Synth
+        AU_MAIN_TYPE kAudioUnitType_MusicDevice
+        ICON_BIG Resources/icon/LUMN-icon-1024.png
+        ICON_SMALL Resources/icon/LUMN-icon-256.png
+        COPY_PLUGIN_AFTER_BUILD FALSE)
+
     # Inter typeface (SIL Open Font License, see Resources/fonts/OFL.txt), embedded so LUMN looks the same on every computer.
     juce_add_binary_data(LumnFonts SOURCES
         Resources/fonts/Inter-Light.otf
@@ -62,41 +86,46 @@ if(LUMN_BUILD_PLUGIN)
         Resources/fonts/Inter-ExtraBold.otf
         Resources/fonts/InterDisplay-Black.otf)
 
-    target_sources(LUMN PRIVATE
-        ${LUMN_DSP_SOURCES}
-        Source/PluginProcessor.cpp
-        Source/PluginEditor.cpp
-        Source/gui/LumnLookAndFeel.cpp
-        Source/gui/Widgets.cpp
-        Source/gui/Display.cpp
-        Source/gui/AboutSplash.cpp
-        Source/gui/Panels.cpp
-        Source/gui/PresetBar.cpp)
+    foreach(target LUMN LUMNInstrument)
+        target_sources(${target} PRIVATE
+            ${LUMN_DSP_SOURCES}
+            Source/PluginProcessor.cpp
+            Source/PluginEditor.cpp
+            Source/gui/LumnLookAndFeel.cpp
+            Source/gui/Widgets.cpp
+            Source/gui/Display.cpp
+            Source/gui/AboutSplash.cpp
+            Source/gui/Panels.cpp
+            Source/gui/PresetBar.cpp
+            Source/gui/Shaping.cpp
+            Source/gui/DragOut.cpp)
 
-    target_include_directories(LUMN PRIVATE Source)
+        target_include_directories(${target} PRIVATE Source)
 
-    target_compile_definitions(LUMN PUBLIC
-        JUCE_WEB_BROWSER=0
-        JUCE_USE_CURL=0
-        JUCE_VST3_CAN_REPLACE_VST2=0
-        JUCE_DISPLAY_SPLASH_SCREEN=0)
+        target_compile_definitions(${target} PUBLIC
+            JUCE_WEB_BROWSER=0
+            JUCE_USE_CURL=0
+            JUCE_VST3_CAN_REPLACE_VST2=0
+            JUCE_DISPLAY_SPLASH_SCREEN=0)
 
-    target_link_libraries(LUMN
-        PRIVATE
-            LumnFonts
-            juce::juce_audio_utils
-            juce::juce_audio_formats
-            juce::juce_dsp
-        PUBLIC
-            juce::juce_recommended_config_flags
-            juce::juce_recommended_lto_flags
-            juce::juce_recommended_warning_flags)
+        target_link_libraries(${target}
+            PRIVATE
+                LumnFonts
+                juce::juce_audio_utils
+                juce::juce_audio_formats
+                juce::juce_dsp
+            PUBLIC
+                juce::juce_recommended_config_flags
+                juce::juce_recommended_lto_flags
+                juce::juce_recommended_warning_flags)
+    endforeach()
 endif()
 
 if(LUMN_BUILD_TESTS)
     enable_testing()
     juce_add_console_app(LumnDspTests PRODUCT_NAME "LumnDspTests")
-    target_sources(LumnDspTests PRIVATE Tests/DspTests.cpp ${LUMN_DSP_SOURCES})
+    # Tests/legacy holds LUMN 0.2.2's engine, so the tests can check that old sets still sound exactly the same.
+    target_sources(LumnDspTests PRIVATE Tests/DspTests.cpp Tests/legacy/Engine022.cpp ${LUMN_DSP_SOURCES})
     target_include_directories(LumnDspTests PRIVATE Source)
     target_compile_definitions(LumnDspTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
     target_link_libraries(LumnDspTests PRIVATE juce::juce_audio_basics juce::juce_dsp
@@ -120,6 +149,14 @@ if(LUMN_BUILD_TESTS)
         target_compile_definitions(LumnStateTests PRIVATE $<TARGET_PROPERTY:LUMN,COMPILE_DEFINITIONS>)
         target_link_libraries(LumnStateTests PRIVATE LUMN juce::juce_recommended_config_flags)
         add_test(NAME LumnStateTests COMMAND LumnStateTests)
+
+        # The same state tests against the instrument build.
+        juce_add_console_app(LumnInstrumentTests PRODUCT_NAME "LumnInstrumentTests")
+        target_sources(LumnInstrumentTests PRIVATE Tests/StateTests.cpp)
+        target_include_directories(LumnInstrumentTests PRIVATE Source $<TARGET_PROPERTY:LUMNInstrument,INCLUDE_DIRECTORIES>)
+        target_compile_definitions(LumnInstrumentTests PRIVATE $<TARGET_PROPERTY:LUMNInstrument,COMPILE_DEFINITIONS>)
+        target_link_libraries(LumnInstrumentTests PRIVATE LUMNInstrument juce::juce_recommended_config_flags)
+        add_test(NAME LumnInstrumentTests COMMAND LumnInstrumentTests)
 
         # Opens LUMN in a window playing a sound through it, to look at the screen without a DAW.
         juce_add_console_app(LumnUiPreview PRODUCT_NAME "LumnUiPreview")

@@ -21,6 +21,8 @@ public:
     int getView() const { return view; }
     /** Opens the file picker for SAMPLE mode. */
     void chooseFile();
+    /** LOAD SOUND's menu: a file of your own, or one of the built-in sounds. */
+    void showLoadMenu (bool atMouse);
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void fileDragEnter (const juce::StringArray&, int, int) override { dragOver = true; repaint(); }

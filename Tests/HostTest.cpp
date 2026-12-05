@@ -112,6 +112,64 @@ static void applyState (juce::AudioPluginInstance& inst, const std::vector<std::
     pump (20);
 }
 
+/** LUMN Instrument: a synth on a MIDI track. Notes in, stereo out, the built-in sound ready to play. */
+static int instrumentHostTest (juce::AudioPluginFormatManager& fm, const juce::PluginDescription& d)
+{
+    for (double sr : { 44100.0, 48000.0, 96000.0 })
+    {
+        juce::String err;
+        auto inst = fm.createPluginInstance (d, sr, 512, err);
+        CHECK (inst != nullptr, "instrument instantiated at %.0f Hz %s", sr, err.toRawUTF8());
+        if (! inst) return 1;
+        if (sr == 44100.0)
+        {
+            CHECK (inst->getName() == "LUMN Instrument", "name is LUMN Instrument");
+            CHECK (inst->acceptsMidi() && inst->getTotalNumInputChannels() == 0 && inst->getTotalNumOutputChannels() == 2,
+                   "takes MIDI, no audio in, stereo out (%d in, %d out)", inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels());
+        }
+        inst->setPlayConfigDetails (0, 2, sr, 512);
+        inst->prepareToPlay (sr, 512);
+        juce::AudioBuffer<float> buf (2, 512);
+        float quiet = 0.0f, loud = 0.0f;
+        bool ok = true;
+        const int blocks = (int) (sr * 3.0) / 512;
+        for (int k = 0; k < blocks; ++k)
+        {
+            buf.clear();
+            juce::MidiBuffer m;
+            if (k == blocks / 3) m.addEvent (juce::MidiMessage::noteOn (1, 60, 0.9f), 10);
+            if (k == blocks / 3 + 4) m.addEvent (juce::MidiMessage::noteOn (1, 67, 0.6f), 100);
+            if (k == blocks * 2 / 3) { m.addEvent (juce::MidiMessage::noteOff (1, 60), 0); m.addEvent (juce::MidiMessage::noteOff (1, 67), 0); }
+            inst->processBlock (buf, m);
+            ok = ok && finite (buf);
+            if (k < blocks / 3) quiet = std::max (quiet, buf.getMagnitude (0, 512));
+            else if (k < blocks * 2 / 3) loud = std::max (loud, buf.getMagnitude (0, 512));
+            pump (1);
+        }
+        CHECK (ok && quiet < 1.0e-5f, "%.0f Hz: quiet until a note comes (peak %g)", sr, quiet);
+        CHECK (ok && loud > 0.01f && loud <= 2.0f, "%.0f Hz: a note plays the built-in sound (peak %.3f)", sr, loud);
+
+        if (sr == 48000.0)
+        {
+            juce::MemoryBlock st;
+            inst->getStateInformation (st);
+            inst->setStateInformation (st.getData(), (int) st.getSize());
+            pump (50);
+            CHECK (st.getSize() > 100, "its state saves and loads");
+            std::unique_ptr<juce::AudioProcessorEditor> ed (inst->createEditorIfNeeded());
+            CHECK (ed != nullptr && ed->getWidth() > 0 && std::abs (ed->getHeight() * 1000 - ed->getWidth() * 880) < 1500,
+                   "its window opens in the board's shape (%d x %d)", ed ? ed->getWidth() : 0, ed ? ed->getHeight() : 0);
+            pump (200);
+            ed.reset();
+        }
+        inst->releaseResources();
+        inst.reset();
+        pump (20);
+    }
+    std::printf ("\n%d checks, %d failed\n", checks, failures);
+    return failures == 0 ? 0 : 1;
+}
+
 int main (int argc, char** argv)
 {
     if (argc < 2) { std::printf ("usage: LumnHostTest LUMN.vst3\n"); return 2; }
@@ -125,8 +183,10 @@ int main (int argc, char** argv)
     CHECK (types.size() == 1, "VST3 bundle scanned (%d plugin found)", types.size());
     if (types.isEmpty()) return 1;
     std::printf ("  plugin: %s by %s, category %s\n", types[0]->name.toRawUTF8(), types[0]->manufacturerName.toRawUTF8(), types[0]->category.toRawUTF8());
-    CHECK (! types[0]->isInstrument, "shows up as an audio effect, not an instrument");
+    const bool instrument = juce::String (argv[1]).contains ("Instrument");
+    CHECK (types[0]->isInstrument == instrument, "shows up as an effect or an instrument, as its name says (%s)", instrument ? "instrument" : "effect");
     CHECK (types[0]->manufacturerName == "McEastlandAudio", "made by McEastlandAudio");
+    if (instrument) return instrumentHostTest (fm, *types[0]);
 
     // a short sound file to load for SAMPLE mode
     const auto wav = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("lumn-host-test.wav");
@@ -153,7 +213,7 @@ int main (int argc, char** argv)
         for (auto* p : inst->getParameters()) if (! p->getName (64).startsWith ("MIDI CC")) params.add (p);
         if (sr == 44100.0)
         {
-            CHECK (params.size() >= 20 && params.size() < 60, "%d LUMN parameters exposed to the host", params.size());
+            CHECK (params.size() >= 60 && params.size() < 120, "%d LUMN parameters exposed to the host", params.size());
             CHECK (inst->getName() == "LUMN", "name is LUMN");
             CHECK (inst->acceptsMidi() && ! inst->isMidiEffect(), "takes MIDI for KEYS and stays an audio effect");
             CHECK (find (*inst, "Keys") != nullptr && find (*inst, "Release") != nullptr, "KEYS and RELEASE can be automated");
@@ -414,8 +474,8 @@ int main (int argc, char** argv)
 
             // editor opens, resizes and closes while audio runs
             std::unique_ptr<juce::AudioProcessorEditor> ed (inst->createEditorIfNeeded());
-            CHECK (ed != nullptr && ed->getWidth() == 1000 && ed->getHeight() == 700, "editor opens at 1000 x 700 (%d x %d)",
-                   ed ? ed->getWidth() : 0, ed ? ed->getHeight() : 0);
+            CHECK (ed != nullptr && ed->getWidth() >= 500 && std::abs (ed->getHeight() * 1000 - ed->getWidth() * 880) < 1500,
+                   "editor opens in the board's shape, 1000 x 880 or smaller on a short screen (%d x %d)", ed ? ed->getWidth() : 0, ed ? ed->getHeight() : 0);
             if (ed)
             {
                 juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer m;
@@ -425,9 +485,9 @@ int main (int argc, char** argv)
                     inst->processBlock (buf, m);
                     pump (10);
                 }
-                ed->setSize (800, 560); pump (200);
-                CHECK (ed->getHeight() == 560, "editor scales down and keeps its shape (%d x %d)", ed->getWidth(), ed->getHeight());
-                ed->setSize (1500, 1050); pump (200);
+                ed->setSize (800, 704); pump (200);
+                CHECK (ed->getHeight() == 704, "editor scales down and keeps its shape (%d x %d)", ed->getWidth(), ed->getHeight());
+                ed->setSize (1500, 1320); pump (200);
                 ed.reset();
             }
             inst->releaseResources();

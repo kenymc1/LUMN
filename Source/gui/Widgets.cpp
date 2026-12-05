@@ -30,14 +30,61 @@ void showMidiMenu (juce::Component& from, const std::string& paramId)
     if (waiting) m.addItem (3, "Cancel MIDI learn");
     else         m.addItem (1, mapped.isEmpty() ? "MIDI Learn" : "MIDI Learn again");
     if (mapped.isNotEmpty()) m.addItem (2, "Forget MIDI (" + mapped + ")");
+    if (LumnAudioProcessor::canAssignToMacro (paramId))
+    {
+        const int now = proc->macroOf (paramId);
+        m.addSeparator();
+        for (int k = 0; k < kNumMacros; ++k)
+        {
+            const bool full = (int) proc->macroTargets (k).size() >= kMacroSlots && now != k;
+            m.addItem (10 + k, "Assign to Macro " + juce::String (k + 1) + (full ? " (full)" : ""), ! full, now == k);
+        }
+        if (now >= 0) m.addItem (20, "Remove from Macro " + juce::String (now + 1));
+    }
+    int macro = -1;
+    std::vector<LumnAudioProcessor::MacroTarget> targets;
+    if (isMacroId (paramId))
+    {
+        // a macro's own menu: what it turns, and how far each one goes
+        macro = paramId.back() - '1';
+        targets = proc->macroTargets (macro);
+        m.addSeparator();
+        if (targets.empty()) m.addItem (-1, "Turns nothing yet: right-click a knob and pick Assign to Macro", false, false);
+        static const float depths[] = { -1.0f, -0.5f, -0.25f, 0.25f, 0.5f, 1.0f };
+        for (size_t t = 0; t < targets.size(); ++t)
+        {
+            juce::PopupMenu sub;
+            for (int j = 0; j < 6; ++j)
+                sub.addItem (1000 + (int) t * 20 + j, juce::String (depths[j] > 0 ? "+" : "") + juce::String (juce::roundToInt (depths[j] * 100.0f)) + "%",
+                             true, std::abs (targets[t].depth - depths[j]) < 0.01f);
+            sub.addSeparator();
+            sub.addItem (1000 + (int) t * 20 + 10, "Remove from this macro");
+            m.addSubMenu (juce::String (def (targets[t].id).name).toUpperCase() + "  " + (targets[t].depth > 0 ? "+" : "")
+                              + juce::String (juce::roundToInt (targets[t].depth * 100.0f)) + "%", sub);
+        }
+        m.addSeparator();
+        m.addItem (900, "Put all four macros back to LUMN's own");
+    }
 
     juce::Component::SafePointer<juce::AudioProcessorEditor> safe (ed);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&from), [safe, proc, paramId] (int r)
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&from), [safe, proc, paramId, macro, targets] (int r)
     {
         if (safe == nullptr) return;
+        static const float depths[] = { -1.0f, -0.5f, -0.25f, 0.25f, 0.5f, 1.0f };
+        if (r == 900) { proc->resetMacros(); return; }
+        if (r >= 1000 && macro >= 0)
+        {
+            const int t = (r - 1000) / 20, j = (r - 1000) % 20;
+            if (t >= (int) targets.size()) return;
+            if (j == 10) proc->unassignMacro (targets[(size_t) t].id);
+            else if (j < 6) proc->setMacroDepth (macro, targets[(size_t) t].slot, depths[j]);
+            return;
+        }
         if (r == 1) proc->learnFor (paramId);
         else if (r == 2) proc->forgetMidi (paramId);
         else if (r == 3) proc->cancelLearn();
+        else if (r >= 10 && r < 10 + kNumMacros) proc->assignMacro (r - 10, paramId);
+        else if (r == 20) proc->unassignMacro (paramId);
     });
 }
 
@@ -67,8 +114,9 @@ void LearnButton::mouseUp (const juce::MouseEvent& e)
 
 // ============================================================================ Knob
 Knob::Knob (APVTS& s, const std::string& paramId, juce::String t)
-    : id (paramId), title (t.isNotEmpty() ? t : juce::String (def (paramId).name).toUpperCase()), param (s.getParameter (paramId))
+    : id (paramId), title (t.isNotEmpty() ? t : juce::String (def (paramId).name).toUpperCase()), param (s.getParameter (paramId)), state (s)
 {
+    if (LumnAudioProcessor::canAssignToMacro (paramId)) startTimerHz (20);
     slider.setSliderStyle (juce::Slider::RotaryVerticalDrag);
     slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     slider.setRotaryParameters (juce::degreesToRadians (225.0f), juce::degreesToRadians (495.0f), true);
@@ -109,6 +157,37 @@ void Knob::paint (juce::Graphics& g)
         g.setFont (LnF::inter (brightValue ? W::bold : W::medium, valueSize));
         g.drawText (format ? format (v) : param->getCurrentValueAsText(), r.removeFromBottom ((float) valueH), juce::Justification::centred, false);
     }
+}
+
+void Knob::paintOverChildren (juce::Graphics& g)
+{
+    auto* proc = dynamic_cast<LumnAudioProcessor*> (&state.processor);
+    if (proc == nullptr) return;
+    const int m = proc->macroOf (id);
+    if (m < 0) return;
+    // a small tag says which macro turns this knob, and a dot on the ring shows where the macro has pushed it
+    const auto sb = slider.getBounds().toFloat();
+    g.setColour (col::lo);
+    g.setFont (LnF::inter (W::extraBold, 7.0f, 0.4f));
+    g.drawText ("M" + juce::String (m + 1), juce::Rectangle<float> (sb.getRight() - 6.0f, sb.getY() - 2.0f, 14.0f, 9.0f), juce::Justification::centredLeft, false);
+    const float mod = param->convertTo0to1 (proc->modulatedPlain (id));
+    if (std::abs (mod - param->getValue()) > 0.004f)
+    {
+        const float a = juce::degreesToRadians (225.0f) + mod * juce::degreesToRadians (270.0f);
+        const float rad = sb.getWidth() * 0.5f - 1.5f;
+        const auto c = sb.getCentre();
+        g.setColour (col::pink);
+        g.fillEllipse (c.x + rad * std::sin (a) - 2.5f, c.y - rad * std::cos (a) - 2.5f, 5.0f, 5.0f);
+    }
+}
+
+void Knob::timerCallback()
+{
+    auto* proc = dynamic_cast<LumnAudioProcessor*> (&state.processor);
+    if (proc == nullptr) return;
+    const int m = proc->macroOf (id);
+    const float mod = m >= 0 ? param->convertTo0to1 (proc->modulatedPlain (id)) : -1.0f;
+    if (m != shownMacro || std::abs (mod - shownMod) > 0.002f) { shownMacro = m; shownMod = mod; repaint(); }
 }
 
 // ============================================================================ ParamToggle

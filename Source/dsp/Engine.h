@@ -28,6 +28,20 @@ struct EngineParams
     float releaseS = 1.5f;        // how long a note fades after you let go
     bool stop = false;            // STOP: the cloud fades out and stays quiet until PLAY
     bool follow = false;          // FOLLOW: with KEYS off, the cloud plays only while the host is playing
+
+    // ---- 0.3.0. Every default here plays exactly as 0.2.2 did.
+    int playMode = kCloud;        // CLOUD, PLAY, LOOP or BOUNCE
+    float speed = 1.0f;           // -2..2, how fast PLAY, LOOP and BOUNCE move (1 is real time)
+    float loopLen = 0.25f;        // 0.02..1 of the sound
+    float attackS = 0.008f, decayS = 0.5f, sustain = 1.0f;   // the KEYS envelope (sustain 0..1)
+    int filterType = 0;           // 0 off, 1 low, 2 band, 3 high
+    float cutoffHz = 1200.0f, resonance = 0.2f;              // resonance 0..1
+    struct Lfo { int shape = 0; float rateHz = 1.0f; int sync = 0; };
+    std::array<Lfo, kNumLfos> lfo {};
+    struct Mod { int src = 0, dst = 0; float amt = 0.0f; };   // amt -1..1
+    std::array<Mod, kNumMods> mod {};
+    bool mpe = false;
+    float bendRange = 2.0f;       // the pitch wheel's reach, in semitones
 };
 
 struct Transport
@@ -86,6 +100,11 @@ public:
     std::atomic<float> riseProgress { 0 };  // 0..1 while rising
     std::atomic<bool> running { true };     // false while STOP or FOLLOW holds the cloud quiet
     std::atomic<bool> heldByHost { false }; // FOLLOW is holding it because the host is stopped
+    std::array<std::atomic<float>, kNumLfos> shownLfo;   // each LFO's level now, -1..1
+    std::array<std::atomic<float>, kNumMods> shownMod;   // what each MOD row adds now, -1..1
+    std::atomic<float> shownEnv { 0 };      // the loudest note's envelope (KEYS) or the input's level, 0..1
+    std::atomic<int> lastNoteOn { -1 };     // for the drag-out: the newest note-on, counted in samples since prepare
+    juce::int64 getSamplesProcessed() const { return samplesDone; }
 
     /** Whether the cloud should be playing now. */
     static bool shouldRun (const EngineParams& p, const Transport& t) { return ! p.stop && ! (p.follow && ! p.keys && t.hasHost && ! t.playing); }
@@ -118,14 +137,21 @@ private:
         bool active = false, held = false, sustained = false;
         int note = 60;
         float vel = 1.0f, env = 0.0f;
+        bool decaying = false;           // past the attack, falling to SUSTAIN
         double untilNext = 0;
+        double head = -1.0;              // PLAY, LOOP and BOUNCE: where this note reads, 0..1 (-1 until it starts)
+        int dir = 1;                     // BOUNCE's direction
+        int channel = 1;                 // MPE: the note's own channel
         juce::uint32 order = 0;          // when it started, for taking over the oldest note
     };
 
-    void startGrain (const EngineParams& p, float riseK, const SampleData* smp, float noteSemis = 0.0f, int voice = -1);
+    void startGrain (const EngineParams& p, float riseK, const SampleData* smp, double centreFrac, float noteSemis = 0.0f, int voice = -1);
     void handleMidi (const juce::MidiMessage& m);
-    void noteOn (int note, float vel);
-    void noteOff (int note);
+    void noteOn (int note, float vel, int channel);
+    void noteOff (int note, int channel);
+    /** The MOD rows and LFOs for the next few samples: pm is p with every routing added. Returns the LEVEL gain. */
+    float applyMods (const EngineParams& p, EngineParams& pm, const Transport& t, int offset, int count);
+    void advanceHead (double& head, int& dir, double step, int mode, double lo, double hi, double startAt, bool& ended) const;
     void releaseAll (bool sustainOnly);
     float readLive (int ch, double idx) const;
     float readSample (const SampleData& s, int ch, double idx) const;
@@ -142,6 +168,23 @@ private:
     juce::uint32 voiceCounter = 0;
     bool sustainPedal = false, lastKeys = false;
     float bendSemis = 0.0f;
+    bool curMpe = false;
+    float curBendRange = 2.0f;
+    float modWheel = 0.0f, chanPressure = 0.0f, chanSlide = 0.0f, lastVel = 0.0f;
+    std::array<float, 16> chBend {}, chPress {}, chSlide {};   // MPE: each channel's bend (semitones), pressure and slide
+    int midiOffset = 0;                  // the sample in this block the message being handled lands on
+    float inFollow = 0.0f, followAtt = 0.0f, followRel = 0.0f;
+
+    // 0.3.0 play modes, filter and motion
+    double headG = 0.0;                  // with KEYS off, where PLAY, LOOP and BOUNCE read, 0..1
+    int dirG = 1, lastMode = 0;
+    float lastPosition = -1.0f;
+    juce::dsp::StateVariableTPTFilter<float> svf;
+    int lastFilterType = 0;
+    std::array<double, kNumLfos> lfoPhase {};
+    std::array<float, kNumLfos> lfoHeld {}, lfoNow {};
+    juce::Random lfoRng { 0x51f7 };      // its own dice, so RANDOM never changes the grains
+    juce::int64 samplesDone = 0;
     juce::Random rng { 0x1a2b3c };
     std::shared_ptr<const SampleData> sample;
     mutable juce::SpinLock sampleLock;

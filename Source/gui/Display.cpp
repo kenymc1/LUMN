@@ -30,12 +30,13 @@ Display::Display (LumnAudioProcessor& p)
     }
     cloudBtn.onClick = [this] { setView (0); };
     specBtn.onClick = [this] { setView (1); };
-    loadBtn.onClick = [this] { chooseFile(); };
+    loadBtn.onClick = [this] { showLoadMenu (false); };
     clearBtn.onClick = [this] { clearSound(); };
     clearBtn.setTooltip ("CLEAR: unloads the sound, so SAMPLE goes quiet until you load another. UNDO brings it back.");
     cloudBtn.setTooltip ("CLOUD: the sound LUMN reads from, the window it reads, and every grain as a dot.");
     specBtn.setTooltip ("SPECTRUM: what comes out of LUMN, low notes on the left, high on the right.");
-    loadBtn.setTooltip ("LOAD SOUND: pick a WAV, AIFF, FLAC or MP3 for SAMPLE mode. You can also drop a file onto the cloud.");
+    loadBtn.setTooltip ("LOAD SOUND: pick one of LUMN's built-in sounds, or a WAV, AIFF, FLAC or MP3 of your own. You can also drop a file onto the cloud.");
+    followBtn.setVisible (! LumnAudioProcessor::isInstrument());
     setTooltip ("GRAIN CLOUD: each dot is a grain. Higher dots are tuned higher, bigger dots last longer, hollow dots play backwards. Drop a sound file here to grain it, or right-click to load or clear one.");
     setView (p.getView());
 }
@@ -61,7 +62,7 @@ void Display::setView (int v)
     repaint();
 }
 
-bool Display::sampleMode() const { return proc.getPlain ("source") > 0.5f; }
+bool Display::sampleMode() const { return proc.inSampleMode(); }
 
 void Display::update()
 {
@@ -79,7 +80,7 @@ void Display::update()
     stopBtn.setTooltip (stopped ? "PLAY: starts the cloud again."
                                 : "STOP: fades the cloud and its tail out and keeps it quiet, sound still loaded. Press again to PLAY. Your dry sound still passes.");
     keysText = {};
-    if (proc.getPlain ("keys") > 0.5f)
+    if (proc.keysOn())
     {
         juce::StringArray held;
         for (auto& sn : e.shownNotes)
@@ -157,7 +158,7 @@ void Display::paint (juce::Graphics& g)
         if (stopped) line = "stopped. Press PLAY to start it again";
         else if (waitingForHost) line = "waiting for your DAW to play (FOLLOW is on)";
         else if (view == 1) line = "what comes out of LUMN, low to high";
-        else if (sample) line = sampleName.isNotEmpty() ? sampleName + ", every grain shown live" : "drop a sound file here, or press LOAD SOUND";
+        else if (sample) line = sampleName.isNotEmpty() ? sampleName + ", every grain shown live" : "pick a built-in sound, drop a file here, or press LOAD SOUND";
         else line = "the last 8 seconds it heard, every grain shown live";
         // keep it clear of the buttons on the right
         const float x0 = p.getBounds().getRight() + 16.0f, room = (float) stopBtn.getX() - 12.0f - x0;
@@ -344,7 +345,7 @@ void Display::filesDropped (const juce::StringArray& files, int, int)
 void Display::mouseUp (const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu()) return;
-    if (sample && sampleName.isEmpty() && view == 0 && waveArea.contains (e.position)) chooseFile();
+    if (sample && sampleName.isEmpty() && view == 0 && waveArea.contains (e.position)) showLoadMenu (true);
 }
 
 void Display::mouseDown (const juce::MouseEvent& e)
@@ -352,6 +353,9 @@ void Display::mouseDown (const juce::MouseEvent& e)
     if (! e.mods.isPopupMenu()) return;
     juce::PopupMenu m;
     m.addItem (1, "Load sound...");
+    juce::PopupMenu built;
+    for (int i = 0; i < kNumBuiltins; ++i) built.addItem (100 + i, juce::String (builtinName (i)) + "   " + builtinLine (i), true, proc.getBuiltin() == i);
+    m.addSubMenu ("Built-in sounds", built);
     m.addItem (2, "Clear sound", proc.hasSample());
     juce::Component::SafePointer<Display> safe (this);
     m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe] (int r)
@@ -359,6 +363,7 @@ void Display::mouseDown (const juce::MouseEvent& e)
         if (safe == nullptr) return;
         if (r == 1) safe->chooseFile();
         if (r == 2) safe->clearSound();
+        if (r >= 100 && r < 100 + kNumBuiltins) safe->proc.selectBuiltin (r - 100);
     });
 }
 
@@ -366,6 +371,23 @@ void Display::clearSound()
 {
     proc.clearSample();
     update();
+}
+
+void Display::showLoadMenu (bool atMouse)
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("BUILT-IN SOUNDS");
+    for (int i = 0; i < kNumBuiltins; ++i) m.addItem (100 + i, juce::String (builtinName (i)) + "   " + builtinLine (i), true, proc.getBuiltin() == i);
+    m.addSeparator();
+    m.addItem (1, "Your own sound file...");
+    juce::Component::SafePointer<Display> safe (this);
+    auto opts = atMouse ? juce::PopupMenu::Options().withMousePosition() : juce::PopupMenu::Options().withTargetComponent (&loadBtn);
+    m.showMenuAsync (opts, [safe] (int r)
+    {
+        if (safe == nullptr) return;
+        if (r == 1) safe->chooseFile();
+        else if (r >= 100 && r < 100 + kNumBuiltins) safe->proc.selectBuiltin (r - 100);
+    });
 }
 
 void Display::chooseFile()

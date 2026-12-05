@@ -1,36 +1,40 @@
 # Installing LUMN
 
-LUMN is a granular texture engine by McEastlandAudio. It chops any sound into grains and turns them into pads, risers and atmospheres. It's an audio effect. It works in Ableton Live and most other music apps (VST3), in Logic and GarageBand on Mac (Audio Unit), and as its own app.
+LUMN is a granular texture engine by McEastlandAudio. It chops any sound into grains and turns them into pads, risers and atmospheres. It comes two ways: **LUMN**, an audio effect, and **LUMN Instrument**, which you play from a MIDI track like a synth. Both work in Ableton Live and most other music apps (VST3), in Logic and GarageBand on Mac (Audio Unit), and as its own app.
 
 This copy of LUMN isn't signed by Apple or Microsoft yet, so your computer will warn you once before it installs. The steps below get you past that.
 
 ## Mac (macOS 11 or later, Apple Silicon or Intel)
 
-1. Double-click **LUMN-0.2.2-mac.pkg**. If you got a .zip, double-click it first to get the .pkg.
+1. Double-click **LUMN-0.3.0-mac.pkg**. If you got a .zip, double-click it first to get the .pkg.
 2. macOS says it can't check the file for malware. That's because it isn't signed yet. Click **Done** (or **OK**).
-3. Open **System Settings > Privacy & Security**. Scroll down to the message about LUMN-0.2.2-mac.pkg and click **Open Anyway**. Enter your Mac password, then click **Open Anyway** again.
+3. Open **System Settings > Privacy & Security**. Scroll down to the message about LUMN-0.3.0-mac.pkg and click **Open Anyway**. Enter your Mac password, then click **Open Anyway** again.
    - On macOS 14 (Sonoma) or older, you can instead right-click the .pkg, choose **Open**, then click **Open**.
 4. Follow the installer. It installs:
-   - **VST3:** for Ableton Live and most music apps
-   - **Audio Unit:** for Logic and GarageBand
+   - **VST3:** LUMN and LUMN Instrument, for Ableton Live and most music apps
+   - **Audio Unit:** LUMN and LUMN Instrument, for Logic and GarageBand
    - **LUMN app:** runs on its own, in Applications
+
+   You can untick any of these on the installer's **Customize** page.
 
 The first time you open the LUMN app, macOS asks to use the microphone. Say **OK**, because the app grains whatever comes in through your audio input.
 
 ## Windows (10 or 11, 64-bit)
 
-1. Double-click **LUMN-0.2.2-windows.exe**. If you got a .zip, right-click it, choose **Extract All**, then open the .exe inside.
+1. Double-click **LUMN-0.3.0-windows.exe**. If you got a .zip, right-click it, choose **Extract All**, then open the .exe inside.
    - Your web browser may warn about the download first. Choose **Keep** (in Edge, click **...** then **Keep**, then **Show more > Keep anyway**).
 2. Windows shows **"Windows protected your PC"**. Click **More info**, then **Run anyway**.
-3. Click **Yes** when Windows asks for permission, then follow the installer. The plugin goes to `C:\Program Files\Common Files\VST3`, the folder every music app checks.
+3. Click **Yes** when Windows asks for permission, then follow the installer. LUMN and LUMN Instrument go to `C:\Program Files\Common Files\VST3`, the folder every music app checks.
 
 ## Turn it on in Ableton Live
 
 1. Open Live's settings: **Live > Settings** on Mac, or **Options > Preferences** on Windows. Then go to **Plug-Ins**.
 2. Turn on **Use VST3 Plug-in System Folders**, then click **Rescan**.
-3. LUMN is in the Browser under **Plug-Ins > VST3 > McEastlandAudio**. It's an effect, so drag it onto an audio track, a return track, or after a synth on a MIDI track.
+3. Both are in the Browser under **Plug-Ins > VST3 > McEastlandAudio**.
+   - **LUMN** is an effect: drag it onto an audio track, a return track, or after a synth on a MIDI track.
+   - **LUMN Instrument** is played from your keys: drag it onto a MIDI track, arm the track, and play.
 
-In Logic or GarageBand, LUMN is under **Audio FX > Audio Units > McEastlandAudio**.
+In Logic or GarageBand, LUMN is under **Audio FX > Audio Units > McEastlandAudio**, and LUMN Instrument under **Instrument > AU Instruments > McEastlandAudio**.
 
 ## Your first pad in Ableton
 
@@ -50,7 +54,9 @@ A loaded sound plays on its own, so LUMN gives you two ways to stop it, both at 
 
 ## Play LUMN from your keys
 
-Turn on **KEYS** (in the PITCH panel, under PLAY FROM) and your MIDI keyboard plays the cloud. Each note plays it at that note's pitch: C3 plays the sound as it is, C4 an octave up. Hold a chord for a pad, and turn **RELEASE** for how long each note fades after you let go. The sustain pedal and pitch bend work too.
+Turn on **KEYS** (in the PITCH panel, under PLAY FROM) and your MIDI keyboard plays the cloud. Each note plays it at that note's pitch: C3 plays the sound as it is, C4 an octave up. Hold a chord for a pad. The **ENVELOPE** panel shapes each note: **A** fades it in, **D** and **S** set where it settles, and **R** is how long it fades after you let go. The sustain pedal and pitch bend work too. Turn on **MPE** if your keyboard sends it (a Seaboard or a Push 3, say), and each note bends on its own.
+
+No keyboard handy? Press **KEYBOARD** at the bottom right and play the keys on screen with your mouse.
 
 KEYS works best with **SAMPLE**: drop a sound onto the GRAIN CLOUD and play it like an instrument. With LIVE IN, your keys play whatever LUMN has heard in the last 8 seconds.
 
@@ -62,6 +68,8 @@ In Ableton Live, LUMN sits on an audio track, so the notes come from a MIDI trac
 4. Set the MIDI track's **Monitor** to **In**, and turn on **KEYS** in LUMN.
 
 To play it from a clip instead, draw the notes in a clip on that MIDI track. The info bar at the bottom of LUMN says when no notes are arriving yet.
+
+**The easy way:** use **LUMN Instrument** instead. It's the same LUMN, made to sit on a MIDI track: put it on one, pick a sound from its **SOUNDS** list (or drop in your own file), arm the track and play. It always plays from your keys, so there's no routing to set up.
 
 In Logic, put LUMN in a track's Audio FX, then choose a software instrument track from the **Side Chain** menu at the top of LUMN's window; that track's notes play LUMN. In the LUMN app, pick your keyboard under **Options > Audio/MIDI Settings**.
 
@@ -89,14 +97,20 @@ In the LUMN app, pick your controller under **Options > Audio/MIDI Settings**.
 
 Click the LUMN logo at the top left for these tips inside LUMN, with the version you have.
 
+## Macros, drag and recording your moves
+
+- **MACROS:** four big knobs at the bottom right, each turning several controls at once. Right-click any knob and pick **Assign to Macro** to add it; right-click a macro to change how far it moves each control. They're saved with your set and your own presets.
+- **DRAG:** press play on a sound, then drag the **DRAG** box into Live's arrangement or a clip slot. It drops in what LUMN just played as an audio file. Copies also go to **Music > McEastlandAudio > LUMN Bounces**.
+- **Recording your moves:** arm automation in Live (or set Logic to Latch), and turning a knob on LUMN or your controller, or holding the FREEZE pad, is written as automation, the same as turning it with your mouse.
+
 ## Updating
 
-Install the new version the same way. It replaces the old one. If your music app was open, quit and reopen it.
+Install the new version the same way. It replaces the old one. If your music app was open, quit and reopen it. Your old sets and presets open with the same sound they had before.
 
 ## Uninstalling
 
-- **Mac:** delete `LUMN.vst3` from `/Library/Audio/Plug-Ins/VST3`, `LUMN.component` from `/Library/Audio/Plug-Ins/Components`, and `LUMN.app` from Applications.
-- **Windows:** **Settings > Apps > Installed apps > LUMN > Uninstall**.
+- **Mac:** delete `LUMN.vst3` and `LUMN Instrument.vst3` from `/Library/Audio/Plug-Ins/VST3`, `LUMN.component` and `LUMN Instrument.component` from `/Library/Audio/Plug-Ins/Components`, and `LUMN.app` from Applications.
+- **Windows:** **Settings > Apps > Installed apps > LUMN > Uninstall**. That removes both LUMN and LUMN Instrument.
 
 ## Why the warnings?
 

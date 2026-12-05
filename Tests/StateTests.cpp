@@ -74,9 +74,224 @@ static void shot (juce::Component& c, const char* name)
 }
 #endif
 
+// ============================================================================ 0.3.0
+struct GestureCounter final : juce::AudioProcessorListener
+{
+    int begins = 0, ends = 0, changes = 0;
+    void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override { ++changes; }
+    void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+    void audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int) override { ++begins; }
+    void audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int) override { ++ends; }
+};
+
+static float noteRun (LumnAudioProcessor& p, double seconds, bool withNote)
+{
+    juce::AudioBuffer<float> buf (2, 512);
+    float pk = 0.0f;
+    const int blocks = (int) (48000.0 * seconds) / 512;
+    for (int k = 0; k < blocks; ++k)
+    {
+        buf.clear();
+        juce::MidiBuffer m;
+        if (withNote && k == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0);
+        p.processBlock (buf, m);
+        pk = std::max (pk, buf.getMagnitude (0, 512));
+    }
+    juce::AudioBuffer<float> b2 (2, 512); b2.clear();
+    juce::MidiBuffer off; off.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+    p.processBlock (b2, off);
+    return pk;
+}
+
+static int instrumentTests()
+{
+    std::printf ("LUMN INSTRUMENT\n");
+    LumnAudioProcessor p;
+    p.setPlayConfigDetails (0, 2, 48000.0, 512);
+    p.prepareToPlay (48000.0, 512);
+    CHECK (LumnAudioProcessor::isInstrument() && p.getTotalNumInputChannels() == 0, "it is the instrument build, with no audio input");
+    CHECK (p.hasSample() && p.getBuiltin() == 0 && p.inSampleMode() && p.keysOn(), "it opens with the first built-in sound, played from your keys");
+    CHECK (noteRun (p, 1.0, false) < 1.0e-4f, "quiet until you play");
+    CHECK (noteRun (p, 1.0, true) > 0.02f, "a note plays it");
+    p.selectBuiltin (5);
+    juce::MemoryBlock st;
+    p.getStateInformation (st);
+    p.selectBuiltin (1);
+    p.setStateInformation (st.getData(), (int) st.getSize());
+    CHECK (p.getBuiltin() == 5 && p.hasSample(), "the built-in sound is saved with the set");
+    for (int i = 0; i < lumn::kNumBuiltins; ++i)
+    {
+        p.selectBuiltin (i);
+        const float pk = noteRun (p, 1.2, true);
+        CHECK (pk > 0.01f && pk < 2.0f, "%s plays (peak %.2f)", lumn::builtinName (i), (double) pk);
+    }
+    {
+        LumnAudioProcessor fresh;
+        juce::MemoryBlock empty;
+        fresh.getStateInformation (empty);
+        fresh.setStateInformation (empty.getData(), (int) empty.getSize());
+        CHECK (fresh.getBuiltin() == 0, "a new set reopens with its built-in sound");
+    }
+    std::printf ("\n%d checks, %d failed\n", checks, failures);
+    return failures == 0 ? 0 : 1;
+}
+
+static void tests03 (const juce::File& a)
+{
+    std::printf ("\nOLD SETS (saved before 0.3)\n");
+    {
+        LumnAudioProcessor p;
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        p.setParamPlain ("grain_size", 333.0f);
+        juce::MemoryBlock st;
+        p.getStateInformation (st);
+        // make it look like a 0.2.2 set: none of 0.3's controls, no macros
+        auto xml = juce::AudioProcessor::getXmlFromBinary (st.getData(), (int) st.getSize());
+        static const char* newIds[] = { "play_mode", "speed", "loop_len", "attack", "decay", "sustain", "filter_type", "cutoff", "resonance",
+                                        "lfo1_shape", "lfo1_rate", "lfo1_sync", "lfo2_shape", "lfo2_rate", "lfo2_sync", "mpe", "bend_range",
+                                        "macro1", "macro2", "macro3", "macro4" };
+        std::vector<juce::XmlElement*> drop;
+        for (auto* e : xml->getChildIterator())
+        {
+            const auto id = e->getStringAttribute ("id");
+            if (e->hasTagName ("MACROS") || id.startsWith ("mod")) { drop.push_back (e); continue; }
+            for (auto* n : newIds) if (id == n) drop.push_back (e);
+        }
+        for (auto* e : drop) xml->removeChildElement (e, true);
+        juce::MemoryBlock old;
+        juce::AudioProcessor::copyXmlToBinary (*xml, old);
+        // move everything new away from its default, then open the old set over it
+        p.setParamPlain ("attack", 2.0f); p.setParamPlain ("filter_type", 1.0f); p.setParamPlain ("mod1_amt", 50.0f);
+        p.setParamPlain ("macro1", 80.0f); p.setParamPlain ("play_mode", 2.0f);
+        p.unassignMacro ("spray");
+        p.setStateInformation (old.getData(), (int) old.getSize());
+        bool allDefault = true;
+        for (const auto& d : lumn::paramDefs())
+        {
+            bool isNew = juce::String (d.id).startsWith ("mod");
+            for (auto* n : newIds) if (d.id == n) isNew = true;
+            if (isNew && std::abs (p.getPlain (d.id) - d.def) > 1.0e-4f) { allDefault = false; std::printf ("    %s is %f\n", d.id.c_str(), (double) p.getPlain (d.id)); }
+        }
+        CHECK (allDefault, "every 0.3 control opens at its default, so the set sounds as it did");
+        CHECK (std::abs (p.getPlain ("grain_size") - 333.0f) < 0.5f, "and the set's own knobs come back");
+        CHECK (p.macroOf ("spray") == 0, "with the standard macros (all at zero)");
+    }
+
+    std::printf ("\nMACROS\n");
+    {
+        LumnAudioProcessor p;
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        const float before = p.readParams().density;
+        CHECK (p.assignMacro (1, "density", 1.0f) && p.macroOf ("density") == 1, "DENSITY can go on MACRO 2");
+        CHECK (std::abs (p.readParams().density - before) < 1.0e-4f, "a macro at zero changes nothing");
+        p.setParamPlain ("macro2", 100.0f);
+        CHECK (p.readParams().density > before * 1.5f && std::abs (p.getPlain ("density") - before) < 1.0e-4f, "turning it up pushes DENSITY, the knob itself stays put");
+        CHECK (p.modulatedPlain ("density") > before * 1.5f, "the screen can show where it pushed it");
+        p.setMacroDepth (1, p.macroTargets (1).back().slot, -1.0f);
+        CHECK (p.readParams().density < before, "a negative depth pulls the other way");
+        juce::MemoryBlock st;
+        p.getStateInformation (st);
+        p.resetMacros();
+        CHECK (p.macroOf ("density") == -1, "putting the macros back takes DENSITY off");
+        p.setStateInformation (st.getData(), (int) st.getSize());
+        CHECK (p.macroOf ("density") == 1 && p.readParams().density < before, "the macros are saved with the set");
+        for (int i = 0; i < 9; ++i) p.assignMacro (0, lumn::paramDefs()[(size_t) i].id, 0.5f);
+        CHECK ((int) p.macroTargets (0).size() == lumn::kMacroSlots, "a macro takes eight knobs at most");
+        CHECK (! LumnAudioProcessor::canAssignToMacro ("macro3") && ! LumnAudioProcessor::canAssignToMacro ("keys"), "a macro can't turn a macro or a switch");
+        p.loadPreset (1);
+        CHECK (p.macroOf ("density") == 2 && p.macroOf ("spray") == 0, "a factory sound brings the standard macros back");
+        CHECK (p.saveUserPreset ("lumn-test-macros").isEmpty(), "a preset of your own saves");
+        p.assignMacro (3, "grain_size", 0.7f);
+        p.saveUserPreset ("lumn-test-macros");
+        p.resetMacros();
+        p.refreshUserPresets();
+        int mine = -1;
+        for (int i = 0; i < (int) p.getPresets().size(); ++i) if (p.getPresets()[(size_t) i].name == "lumn-test-macros") mine = i;
+        if (mine >= 0) p.loadPreset (mine);
+        CHECK (mine >= 0 && p.macroOf ("grain_size") == 3, "and its macros come back with it");
+        if (mine >= 0) p.getPresets()[(size_t) mine].file.deleteFile();
+    }
+
+    std::printf ("\nBUILT-IN SOUNDS\n");
+    {
+        LumnAudioProcessor p;
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        p.setParamPlain ("mix", 100.0f);
+        p.selectBuiltin (2);
+        CHECK (p.hasSample() && p.getBuiltin() == 2 && p.getPlain ("source") > 0.5f, "picking STRINGS loads it and switches to SAMPLE");
+        CHECK (play (p, 2.0) > 0.02f, "and it plays");
+        juce::MemoryBlock st;
+        p.getStateInformation (st);
+        p.loadSample (a);
+        CHECK (p.getBuiltin() == -1, "loading a file replaces the built-in");
+        p.undo();
+        CHECK (p.getBuiltin() == 2, "UNDO brings the built-in back");
+        p.clearSample();
+        p.setStateInformation (st.getData(), (int) st.getSize());
+        CHECK (p.getBuiltin() == 2 && p.hasSample(), "the built-in sound is saved with the set");
+    }
+
+    std::printf ("\nDRAG\n");
+    {
+        LumnAudioProcessor p;
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        p.setParamPlain ("mix", 100.0f);
+        juce::String err;
+        CHECK (! p.writeTake (err).existsAsFile() && err.isNotEmpty(), "nothing to drag before anything plays");
+        p.selectBuiltin (0);
+        play (p, 3.0);
+        const auto f = p.writeTake (err);
+        CHECK (f.existsAsFile() && f.getSize() > 10000, "a cloud that plays can be dragged out as a WAV (%s)", err.toRawUTF8());
+        f.deleteFile();
+    }
+}
+
+#if JUCE_LINUX
+static void testTouches()
+{
+    std::printf ("\nRECORDING MOVES FROM YOUR CONTROLLER\n");
+    LumnAudioProcessor p;
+    p.setPlayConfigDetails (2, 2, 48000.0, 512);
+    p.prepareToPlay (48000.0, 512);
+    GestureCounter g;
+    p.addListener (&g);
+    auto sendCc = [&p] (int cc, int value)
+    {
+        juce::AudioBuffer<float> buf (2, 512); buf.clear();
+        juce::MidiBuffer m; m.addEvent (juce::MidiMessage::controllerEvent (1, cc, value), 0);
+        p.processBlock (buf, m);
+    };
+    p.learnFor ("bloom");
+    sendCc (30, 10);
+    waitMs (450);
+    g.begins = g.ends = 0;
+    const bool couldUndo = p.canUndo();
+    for (int v = 20; v < 120; v += 10) { sendCc (30, v); waitMs (30); }
+    waitMs (60);
+    CHECK (g.begins == 1 && g.ends == 0, "turning a learned knob opens one touch, so the DAW records it (%d)", g.begins);
+    waitMs (450);
+    CHECK (g.ends == 1, "letting go of the knob closes it");
+    CHECK (p.canUndo() == couldUndo, "and it doesn't fill UNDO");
+    p.learnFor ("freeze");
+    sendCc (64, 127);
+    waitMs (500);
+    const int b = g.begins, e = g.ends;
+    CHECK (b == e + 1 && p.getPlain ("freeze") > 0.5f, "a held FREEZE keeps its touch open while it's on");
+    sendCc (64, 0);
+    waitMs (500);
+    CHECK (g.ends == e + 1 && p.getPlain ("freeze") < 0.5f, "and closes it when you let go");
+    p.removeListener (&g);
+}
+#endif
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    if (LumnAudioProcessor::isInstrument()) return instrumentTests();
     const auto a = writeWav ("lumn-state-a.wav", 330.0), b = writeWav ("lumn-state-b.wav", 550.0);
 
     LumnAudioProcessor p;
@@ -208,7 +423,7 @@ int main()
     std::printf ("ABOUT and the MIDI view\n");
     {
         std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
-        ed->setSize (1000, 700);
+        ed->setSize (1000, 880);
         auto* logo = findChild<lumn::ui::LogoHotspot> (*ed);
         auto* about = findChild<lumn::ui::AboutSplash> (*ed);
         CHECK (logo != nullptr && about != nullptr && ! about->isVisible(), "the window has a logo button and a hidden About splash");
@@ -243,7 +458,33 @@ int main()
         p.clearMidiMap();
         waitMs (300);
         shot (*ed, "lumn-main.png");
+        if (auto* le = dynamic_cast<LumnAudioProcessorEditor*> (ed.get()))
+        {
+            CHECK (ed->getHeight() * LumnAudioProcessorEditor::designW == ed->getWidth() * LumnAudioProcessorEditor::designH, "the window keeps the board's shape");
+            const int w = ed->getWidth();
+            le->setKeyboardOpen (true);
+            waitMs (300);
+            CHECK (ed->getWidth() == w && ed->getHeight() > w * LumnAudioProcessorEditor::designH / LumnAudioProcessorEditor::designW,
+                   "KEYBOARD drops a keyboard under the board and the window grows to fit");
+            le->setMotionTab (1);
+            p.assignMacro (0, "position", 0.6f);
+            p.setParamPlain ("macro1", 60.0f);
+            p.setParamPlain ("mod2_amt", 45.0f);
+            p.setParamPlain ("filter_type", 1.0f);
+            waitMs (400);
+            shot (*ed, "lumn-keyboard-mod.png");
+            le->setKeyboardOpen (false);
+            le->setMotionTab (0);
+            waitMs (300);
+            CHECK (p.getKeyboardOpen() == false && ed->getHeight() * LumnAudioProcessorEditor::designW == ed->getWidth() * LumnAudioProcessorEditor::designH,
+                   "and closing it shrinks the window back");
+        }
     }
+   #endif
+
+    tests03 (a);
+   #if JUCE_LINUX
+    testTouches();
    #endif
 
     a.deleteFile(); b.deleteFile();

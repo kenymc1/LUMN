@@ -3,12 +3,18 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "dsp/Engine.h"
+#include "dsp/Builtins.h"
 #include "ParamDefs.h"
+#include "TakeRecorder.h"
 
 class LumnAudioProcessor final : public juce::AudioProcessor,
-                                 private juce::AudioProcessorParameter::Listener
+                                 private juce::AudioProcessorParameter::Listener,
+                                 private juce::Timer
 {
 public:
+    /** LUMN comes as two plugins from one code: the effect (on a track's sound) and LUMN Instrument (played from MIDI). */
+    static constexpr bool isInstrument() { return JucePlugin_IsSynth != 0; }
+
     LumnAudioProcessor();
     ~LumnAudioProcessor() override;
 
@@ -22,7 +28,7 @@ public:
     bool hasEditor() const override { return true; }
 
     const juce::String getName() const override { return JucePlugin_Name; }
-    bool acceptsMidi() const override { return true; }
+    bool acceptsMidi() const override { return true; }   // the effect hears notes in KEYS mode, the instrument always
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 6.0; }
@@ -40,6 +46,10 @@ public:
     lumn::Engine& getEngine() { return engine; }
 
     float getPlain (const std::string& id) const { return paramMap.at (id)->load(); }
+    /** SAMPLE mode is on (the instrument always plays its sound). */
+    bool inSampleMode() const { return isInstrument() || getPlain ("source") > 0.5f; }
+    /** KEYS is on (the instrument always plays from your notes). */
+    bool keysOn() const { return isInstrument() || getPlain ("keys") > 0.5f; }
     /** Sets a parameter as one complete move (the host sees it, undo records it). */
     void setParamPlain (const juce::String& id, float plain);
 
@@ -88,6 +98,48 @@ public:
     void setLatch (bool b) { apvts.state.setProperty ("uiLatch", b, nullptr); }
     int getView() const { return juce::jlimit (0, 1, (int) apvts.state.getProperty ("uiView", 0)); }
     void setView (int v) { apvts.state.setProperty ("uiView", juce::jlimit (0, 1, v), nullptr); }
+    bool getKeyboardOpen() const { return (bool) apvts.state.getProperty ("uiKeyboard", false); }
+    void setKeyboardOpen (bool b) { apvts.state.setProperty ("uiKeyboard", b, nullptr); }
+    int getMotionTab() const { return juce::jlimit (0, 1, (int) apvts.state.getProperty ("uiMotion", 0)); }
+    void setMotionTab (int t) { apvts.state.setProperty ("uiMotion", juce::jlimit (0, 1, t), nullptr); }
+
+    // ---- built-in sounds (made in code, see dsp/Builtins.h)
+    /** Plays built-in sound i in SAMPLE mode. One undo step, like loading a file. */
+    void selectBuiltin (int i);
+    /** The built-in that is loaded, or -1 for a file or nothing. */
+    int getBuiltin() const { return apvts.state.hasProperty ("builtin") ? (int) apvts.state.getProperty ("builtin") : -1; }
+
+    // ---- the drop-down keyboard: its notes reach LUMN as if they came from your MIDI keys
+    juce::MidiKeyboardState& getKeyboardState() { return keyboardState; }
+
+    // ---- DRAG: what you last played, as a WAV for the DAW
+    lumn::TakeRecorder& getTakes() { return takes; }
+    /** Writes the last take as a 24-bit WAV into the bounce folder and returns it (or an invalid File and the reason). */
+    juce::File writeTake (juce::String& error);
+    static juce::File bounceFolder();
+
+    // ---- playing live, so the host records it as automation
+    /** Moves a parameter the way a hand on a controller does: the host sees a touch (begin, move, end), so Live,
+        Logic and Reason write it as automation while you record. FREEZE's touch stays open while it is on.
+        Message thread only. */
+    void touchParam (const std::string& id, float value01);
+    /** Ends every open touch (the host stops writing). */
+    void releaseTouches();
+
+    // ---- MACROS: four knobs, each turning up to eight knobs by its own depth
+    struct MacroTarget { std::string id; float depth; int slot; };
+    static bool canAssignToMacro (const std::string& id);
+    std::vector<MacroTarget> macroTargets (int macro) const;
+    /** Which macro moves this knob, or -1. */
+    int macroOf (const std::string& id) const;
+    bool assignMacro (int macro, const std::string& id, float depth = 0.5f);
+    void unassignMacro (const std::string& id);
+    void setMacroDepth (int macro, int slot, float depth);
+    void resetMacros();
+    /** Goes up each time an assignment changes, so the screen redraws. */
+    int macroSerial() const { return macroChanges.load(); }
+    /** A knob's value with the macros added, as the sound hears it (plain units). */
+    float modulatedPlain (const std::string& id) const;
 
     lumn::EngineParams readParams() const;
 
@@ -122,6 +174,13 @@ private:
 
     void parameterValueChanged (int, float) override {}
     void parameterGestureChanged (int index, bool starting) override;
+    void timerCallback() override;
+    void beginTouch (int index);
+    void endTouch (int index);
+    void pushLiveMove (int index, float value);
+    juce::ValueTree macroTree() const;
+    void loadMacroTree (const juce::ValueTree&);
+    void setBuiltinNow (int i);
 
     lumn::Engine engine;
     juce::AudioFormatManager formats;
@@ -135,6 +194,7 @@ private:
         bool withSample = false;                         // a step that loaded or cleared a sound brings that sound back too
         std::shared_ptr<const lumn::SampleData> sample;
         juce::String samplePath;
+        int builtin = -1;
     };
     void restore (const UndoEntry& e);
     UndoEntry currentEntry (bool withSample) const;
@@ -154,6 +214,25 @@ private:
     std::array<std::atomic<int>, numCcSlots> ccMap;
     std::atomic<int> learnParam { -1 }, lastLearnedParam { -1 }, learnSerial { 0 };
     std::atomic<bool> learning { false };
+
+    // playing live: moves made from MIDI are replayed on the message thread as proper touches
+    struct LiveMove { int index; float value; };
+    juce::AbstractFifo liveFifo { 1024 };
+    std::array<LiveMove, 1024> liveMoves {};
+    std::vector<char> touchOpen;
+    std::vector<juce::uint32> lastTouch;
+    bool inLiveTouch = false;             // the touch comes from playing, so it doesn't fill undo
+
+    // macros
+    static constexpr int kMaxParams = 160;
+    struct MacroSlot { std::atomic<int> param { -1 }; std::atomic<float> depth { 0.0f }; };
+    std::array<std::array<MacroSlot, lumn::kMacroSlots>, lumn::kNumMacros> macros;
+    std::array<int, lumn::kNumMacros> macroParamIndex {};
+    std::atomic<int> macroChanges { 0 };
+    std::vector<std::atomic<float>*> rawByIndex;   // in paramDefs() order
+
+    juce::MidiKeyboardState keyboardState;
+    lumn::TakeRecorder takes;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LumnAudioProcessor)
 };

@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <cmath>
+#include <unordered_map>
 
 namespace lumn
 {
@@ -41,6 +43,39 @@ inline const std::vector<std::string>& snapScales()
     return t;
 }
 inline int riseBars (int i) { static const int b[] = { 1, 2, 4, 8 }; return b[std::clamp (i, 0, 3)]; }
+
+// ---- 0.3.0
+constexpr int kNumLfos = 2, kNumMods = 6, kNumMacros = 4, kMacroSlots = 8;
+enum PlayMode { kCloud = 0, kPlay, kLoop, kBounce };
+inline const std::vector<std::string>& playModes() { static const std::vector<std::string> t { "Cloud", "Play", "Loop", "Bounce" }; return t; }
+inline const std::vector<std::string>& filterTypes() { static const std::vector<std::string> t { "Off", "Low", "Band", "High" }; return t; }
+inline const std::vector<std::string>& lfoShapes() { static const std::vector<std::string> t { "Sine", "Triangle", "Saw", "Square", "Random" }; return t; }
+inline const std::vector<std::string>& lfoSyncs() { static const std::vector<std::string> t { "Off", "4 Bars", "2 Bars", "1 Bar", "1/2", "1/4", "1/8", "1/16" }; return t; }
+/** One LFO cycle in quarter notes for a SYNC choice (0 when it runs free). */
+inline double lfoSyncQuarters (int i) { static const double q[] = { 0, 16, 8, 4, 2, 1, 0.5, 0.25 }; return q[std::clamp (i, 0, 7)]; }
+enum ModSource { kSrcOff = 0, kSrcLfo1, kSrcLfo2, kSrcEnv, kSrcVel, kSrcWheel, kSrcPressure, kSrcSlide, kNumModSources };
+inline const std::vector<std::string>& modSources()
+{ static const std::vector<std::string> t { "Off", "LFO 1", "LFO 2", "Envelope", "Velocity", "Mod Wheel", "Pressure", "Slide" }; return t; }
+enum ModTarget { kDstOff = 0, kDstSize, kDstDensity, kDstSpray, kDstPosition, kDstPitch, kDstDrift, kDstReverse, kDstCutoff,
+                 kDstResonance, kDstTone, kDstBloom, kDstWidth, kDstMix, kDstSpeed, kDstLevel, kNumModTargets };
+inline const std::vector<std::string>& modTargets()
+{
+    static const std::vector<std::string> t { "Off", "Size", "Density", "Spray", "Position", "Pitch", "Drift", "Reverse", "Cutoff",
+                                              "Resonance", "Tone", "Bloom", "Width", "Mix", "Speed", "Level" };
+    return t;
+}
+/** The parameter a MOD target moves (empty for Pitch and Level, which the engine moves itself). */
+inline const char* modTargetParam (int dst)
+{
+    static const char* k[] = { "", "grain_size", "density", "spray", "position", "", "drift", "reverse", "cutoff",
+                               "resonance", "tone", "bloom", "width", "mix", "speed", "" };
+    return k[std::clamp (dst, 0, (int) kNumModTargets - 1)];
+}
+// The MOD rows start with a few useful routings at 0, so the sound is unchanged until you turn one up.
+inline int defaultModSource (int slot) { static const int k[] = { kSrcLfo1, kSrcLfo2, kSrcEnv, kSrcWheel, kSrcOff, kSrcOff }; return k[std::clamp (slot, 0, 5)]; }
+inline int defaultModTarget (int slot) { static const int k[] = { kDstPosition, kDstCutoff, kDstSize, kDstSpray, kDstOff, kDstOff }; return k[std::clamp (slot, 0, 5)]; }
+inline float bendRangeSemis (int i) { static const float k[] = { 2.0f, 7.0f, 12.0f, 24.0f }; return k[std::clamp (i, 0, 3)]; }
+inline bool isMacroId (const std::string& id) { return id.size() == 6 && id.compare (0, 5, "macro") == 0; }
 
 inline const std::vector<ParamDef>& paramDefs()
 {
@@ -107,6 +142,47 @@ inline const std::vector<ParamDef>& paramDefs()
         B ("follow", "Follow", true,
            "FOLLOW: the cloud plays while your DAW plays and fades out when you press stop there. Turn it off to keep the cloud going with the DAW stopped. In KEYS mode your notes decide.");
 
+        // ---- 0.3.0: play modes, envelope, filter, motion, MPE and macros. Kept last, and every default
+        // leaves the sound exactly as 0.2.2 made it, so older sets and presets play as they did.
+        C ("play_mode", "Play Mode", playModes(), 0,
+           "PLAY: how the grains move through the sound. CLOUD hovers at POSITION. PLAY runs through it like a tape. LOOP repeats a part of it. BOUNCE goes back and forth.");
+        F ("speed", "Speed", -200, 200, 100, "%", "SPEED: how fast PLAY, LOOP and BOUNCE move through the sound. 100% is real time, below zero runs backwards. It doesn't change the pitch.");
+        F ("loop_len", "Loop Length", 2, 100, 25, "%", "LENGTH: how much of the sound LOOP and BOUNCE use, starting at POSITION.");
+        F ("attack", "Attack", 0.001f, 10, 0.008f, "s", "ATTACK: in KEYS mode, how long a note takes to fade in.", 0.5f);
+        F ("decay", "Decay", 0.001f, 10, 0.5f, "s", "DECAY: in KEYS mode, how long a note takes to fall to SUSTAIN after the attack.", 0.5f);
+        F ("sustain", "Sustain", 0, 100, 100, "%", "SUSTAIN: in KEYS mode, the level a held note stays at. At 100% DECAY does nothing.");
+        C ("filter_type", "Filter", filterTypes(), 0,
+           "FILTER: shapes the cloud. LOW keeps the lows, BAND keeps a slice, HIGH keeps the highs. OFF leaves it as it is.");
+        F ("cutoff", "Cutoff", 20, 20000, 1200, "Hz", "CUTOFF: where the filter starts to cut.", 1000);
+        F ("resonance", "Resonance", 0, 100, 20, "%", "RESONANCE: a peak at the cutoff. More gives the filter a voice.");
+        for (int n = 1; n <= kNumLfos; ++n)
+        {
+            const auto k = std::to_string (n);
+            C ("lfo" + k + "_shape", "LFO " + k + " Shape", lfoShapes(), 0,
+               "LFO " + k + " SHAPE: the wave that moves what the MOD rows send it to. RANDOM picks a new level each cycle.");
+            F ("lfo" + k + "_rate", "LFO " + k + " Rate", 0.02f, 20, n == 1 ? 1.0f : 0.25f, "Hz",
+               "LFO " + k + " RATE: how fast it moves, when SYNC is off.", 1);
+            C ("lfo" + k + "_sync", "LFO " + k + " Sync", lfoSyncs(), 0,
+               "LFO " + k + " SYNC: locks it to your tempo, from one cycle every 4 bars to one every 1/16. OFF uses RATE.");
+        }
+        for (int n = 1; n <= kNumMods; ++n)
+        {
+            const auto k = std::to_string (n);
+            C ("mod" + k + "_src", "Mod " + k + " Source", modSources(), defaultModSource (n - 1),
+               "MOD " + k + " FROM: what moves it. LFOs, the note's envelope (the input's level with KEYS off), velocity, the mod wheel, pressure or slide.");
+            C ("mod" + k + "_dst", "Mod " + k + " Target", modTargets(), defaultModTarget (n - 1),
+               "MOD " + k + " TO: the setting it moves.");
+            F ("mod" + k + "_amt", "Mod " + k + " Amount", -100, 100, 0, "%",
+               "MOD " + k + " AMOUNT: how far it moves the setting, either way. At 0 it does nothing.");
+        }
+        B ("mpe", "MPE", false,
+           "MPE: each note gets its own bend, pressure and slide from an MPE controller. Pressure and slide can then be sent anywhere from the MOD rows.");
+        C ("bend_range", "Bend Range", { "2 st", "7 st", "12 st", "24 st" }, 0,
+           "BEND: how far the pitch wheel bends, in semitones. With MPE on, each note's own bend covers 48.");
+        for (int n = 1; n <= kNumMacros; ++n)
+            F ("macro" + std::to_string (n), "Macro " + std::to_string (n), 0, 100, 0, "%",
+               "MACRO " + std::to_string (n) + ": one knob that turns every knob you give it, each by its own amount. Right-click any knob to give it to a macro. At 0 it changes nothing.");
+
         // The eight that matter most come first, so a controller that maps the first eight parameters by itself
         // (like the Komplete Kontrol S49 in Ableton Live) puts them on its eight knobs. The order is only for hosts:
         // sessions, presets, snapshots and MIDI learn find every parameter by its name, so moving them breaks nothing.
@@ -124,15 +200,40 @@ inline const std::vector<ParamDef>& paramDefs()
 
 inline int paramIndex (const std::string& id)
 {
-    const auto& d = paramDefs();
-    for (size_t i = 0; i < d.size(); ++i) if (d[i].id == id) return (int) i;
-    return -1;
+    static const std::unordered_map<std::string, int> index = []
+    {
+        std::unordered_map<std::string, int> m;
+        const auto& d = paramDefs();
+        for (size_t i = 0; i < d.size(); ++i) m[d[i].id] = (int) i;
+        return m;
+    }();
+    const auto it = index.find (id);
+    return it == index.end() ? -1 : it->second;
 }
 
 inline const ParamDef* findDef (const std::string& id)
 {
     for (auto& p : paramDefs()) if (p.id == id) return &p;
     return nullptr;
+}
+
+/** A knob's position (0..1) for a plain value, the same way the host's knob maps it (skewed knobs included). */
+inline float toNorm (const ParamDef& d, float v)
+{
+    const float x = std::clamp ((v - d.min) / (d.max - d.min), 0.0f, 1.0f);
+    if (d.kind != ParamDef::Float || d.centre <= 0.0f) return x;
+    const float skew = std::log (0.5f) / std::log ((d.centre - d.min) / (d.max - d.min));
+    return x <= 0.0f ? 0.0f : std::pow (x, skew);
+}
+inline float fromNorm (const ParamDef& d, float n)
+{
+    n = std::clamp (n, 0.0f, 1.0f);
+    if (d.kind == ParamDef::Float && d.centre > 0.0f && n > 0.0f)
+    {
+        const float skew = std::log (0.5f) / std::log ((d.centre - d.min) / (d.max - d.min));
+        n = std::exp (std::log (n) / skew);
+    }
+    return d.min + (d.max - d.min) * n;
 }
 
 /** The one-tap MOODS. Each sets the cloud for one job; the rest of the settings stay as they are. */

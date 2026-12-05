@@ -1,5 +1,9 @@
 // LUMN - sound tests for the grain engine. Run: ./LumnDspTests  (exit code 0 = all passed)
 #include "dsp/Engine.h"
+#include "dsp/Builtins.h"
+#include "Presets.h"
+#include "../Tests/legacy/Engine022.h"
+#include <map>
 #include <cstdio>
 #include <functional>
 
@@ -486,6 +490,247 @@ static void testKeys()
     }
 }
 
+// ============================================================================ 0.3.0
+/** Fills the knobs 0.2.2 had, the way the plugin does, from a preset's values over the defaults. Works for both engines. */
+template <typename P>
+static P paramsFrom (const std::vector<std::pair<std::string, float>>& values, bool keys, int source)
+{
+    std::map<std::string, float> v;
+    for (const auto& d : paramDefs()) v[d.id] = d.def;
+    for (const auto& [id, x] : values) v[id] = x;
+    P e;
+    e.source = source; e.keys = keys; e.freeze = false;
+    e.sizeMs = v["grain_size"]; e.density = v["density"]; e.sprayMs = v["spray"]; e.position = v["position"] * 0.01f;
+    e.shape = (int) std::lround (v["shape"]); e.scan = (int) std::lround (v["scan"]);
+    e.pitchSt = v["pitch"]; e.driftCt = v["drift"]; e.reverse = v["reverse"] * 0.01f;
+    for (int k = 0; k < kNumLayers; ++k) e.layers[(size_t) k] = v[layerId (k)] > 0.5f;
+    e.snap = (int) std::lround (v["snap"]);
+    e.mix = v["mix"] * 0.01f; e.tone = v["tone"] * 0.01f; e.bloom = v["bloom"] * 0.01f; e.width = v["width"] * 0.01f;
+    e.riseBarsIndex = (int) std::lround (v["rise_bars"]);
+    e.releaseS = v["release"];
+    e.follow = false;
+    return e;
+}
+
+/** The new engine with 0.3's controls at their defaults, as the plugin hands them over (through the parameter's float). */
+static EngineParams withNewDefaults (EngineParams e)
+{
+    auto d = [] (const char* id) { return findDef (id)->def; };
+    e.playMode = (int) d ("play_mode"); e.speed = d ("speed") * 0.01f; e.loopLen = d ("loop_len") * 0.01f;
+    e.attackS = d ("attack"); e.decayS = d ("decay"); e.sustain = d ("sustain") * 0.01f;
+    e.filterType = (int) d ("filter_type"); e.cutoffHz = d ("cutoff"); e.resonance = d ("resonance") * 0.01f;
+    for (int k = 0; k < kNumLfos; ++k)
+    {
+        const auto n = "lfo" + std::to_string (k + 1);
+        e.lfo[(size_t) k] = { (int) findDef (n + "_shape")->def, findDef (n + "_rate")->def, (int) findDef (n + "_sync")->def };
+    }
+    for (int k = 0; k < kNumMods; ++k)
+    {
+        const auto n = "mod" + std::to_string (k + 1);
+        e.mod[(size_t) k] = { (int) findDef (n + "_src")->def, (int) findDef (n + "_dst")->def, findDef (n + "_amt")->def * 0.01f };
+    }
+    e.mpe = false; e.bendRange = (float) bendRangeSemis (0);
+    return e;
+}
+
+template <typename Eng, typename P, typename T>
+static juce::AudioBuffer<float> render (Eng& e, const P& p, double seconds, bool withNotes)
+{
+    const int total = (int) (kSr * seconds);
+    juce::AudioBuffer<float> out (2, total);
+    T t; t.hasHost = true; t.playing = true; t.bpm = 124.0;
+    for (int pos = 0; pos < total; pos += kBlock)
+    {
+        const int len = std::min (kBlock, total - pos);
+        juce::AudioBuffer<float> buf (2, len);
+        for (int i = 0; i < len; ++i) { const float x = inputAt (pos + i, 1.5); buf.setSample (0, i, x); buf.setSample (1, i, x); }
+        juce::MidiBuffer midi;
+        if (withNotes)
+        {
+            note (midi, pos, len, 60, 0.10, 0.90);
+            note (midi, pos, len, 67, 0.40, 1.60, 0.5f);
+            note (midi, pos, len, 48, 1.20, 2.20, 1.0f);
+            const int pb = (int) (1.0 * kSr);
+            if (pb >= pos && pb < pos + len) midi.addEvent (juce::MidiMessage::pitchWheel (1, 12000), pb - pos);
+        }
+        e.process (buf, p, t, &midi);
+        for (int c = 0; c < 2; ++c) out.copyFrom (c, pos, buf, c, 0, len);
+        t.ppq += (double) len / kSr * t.bpm / 60.0;
+    }
+    return out;
+}
+
+static void testSameAsBefore()
+{
+    std::printf ("\nOLD SETS SOUND THE SAME (0.2.2 engine against 0.3.0)\n");
+    // a sound file both engines read
+    auto tone = makeTone (262.0);
+    auto oldTone = std::make_shared<lumn022::SampleData>();
+    oldTone->audio.makeCopyOf (tone->audio); oldTone->sampleRate = tone->sampleRate; oldTone->name = tone->name; oldTone->overview = tone->overview;
+
+    int presetsChecked = 0, identical = 0;
+    float worst = 0.0f;
+    juce::String worstName;
+    for (const auto& fp : factoryPresets())
+    {
+        for (int mode = 0; mode < 3; ++mode)
+        {
+            const bool keys = mode == 2;
+            const int source = mode == 0 ? 0 : 1;
+            lumn022::Engine a; a.prepare (kSr, kBlock);
+            Engine b; b.prepare (kSr, kBlock);
+            if (source == 1) { a.setSample (oldTone); b.setSample (tone); }
+            const auto pa = paramsFrom<lumn022::EngineParams> (fp.values, keys, source);
+            const auto pb = withNewDefaults (paramsFrom<EngineParams> (fp.values, keys, source));
+            const auto oa = render<lumn022::Engine, lumn022::EngineParams, lumn022::Transport> (a, pa, 2.5, keys);
+            const auto ob = render<Engine, EngineParams, Transport> (b, pb, 2.5, keys);
+            float diff = 0.0f;
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < oa.getNumSamples(); ++i) diff = std::max (diff, std::abs (oa.getSample (c, i) - ob.getSample (c, i)));
+            ++presetsChecked;
+            if (diff == 0.0f) ++identical;
+            if (diff > worst) { worst = diff; worstName = juce::String (fp.name) + (mode == 0 ? " (live)" : mode == 1 ? " (sample)" : " (keys)"); }
+        }
+    }
+    CHECK (identical == presetsChecked, "%d of %d preset runs come out sample for sample the same (worst difference %.3g in %s)",
+           identical, presetsChecked, (double) worst, worstName.toRawUTF8());
+}
+
+static float rmsAt (const juce::AudioBuffer<float>& b, double from, double len) { return rms (b, (int) (from * kSr), (int) (len * kSr)); }
+
+static void testEnvelope()
+{
+    std::printf ("\nENVELOPE\n");
+    auto tone = makeTone();
+    auto play = [&] (std::function<void (EngineParams&)> set, double off)
+    {
+        Engine e; e.prepare (kSr, kBlock); e.setSample (tone);
+        EngineParams p; p.source = 1; p.keys = true; p.mix = 1.0f; p.bloom = 0.0f; p.density = 60; p.sizeMs = 80; p.sprayMs = 0;
+        set (p);
+        return run (e, p, 3.0, 0.0, {}, {}, [off] (int pos, int len, juce::MidiBuffer& m) { note (m, pos, len, 60, 0.0, off); });
+    };
+    auto quick = play ([] (EngineParams&) {}, 2.5);
+    auto slow = play ([] (EngineParams& p) { p.attackS = 1.0f; }, 2.5);
+    CHECK (slow.ok && rmsAt (slow.out, 0.05, 0.1) < 0.3f * rmsAt (quick.out, 0.05, 0.1), "a 1 s ATTACK starts quiet");
+    CHECK (rmsAt (slow.out, 1.2, 0.3) > 0.7f * rmsAt (quick.out, 1.2, 0.3), "and gets there by the end of it");
+    auto low = play ([] (EngineParams& p) { p.decayS = 0.2f; p.sustain = 0.25f; }, 2.5);
+    CHECK (low.ok && rmsAt (low.out, 1.0, 0.5) < 0.45f * rmsAt (quick.out, 1.0, 0.5) && rmsAt (low.out, 1.0, 0.5) > 0.1f * rmsAt (quick.out, 1.0, 0.5),
+           "a held note falls to SUSTAIN after DECAY");
+    auto rel = play ([] (EngineParams& p) { p.releaseS = 0.1f; }, 1.0);
+    CHECK (rmsAt (rel.out, 1.6, 0.4) < 1.0e-3f, "a short RELEASE lets go quickly");
+}
+
+static void testFilter()
+{
+    std::printf ("\nFILTER\n");
+    auto bright = makeTone (4000.0);
+    auto level = [&] (int type, float cutoff, float res)
+    {
+        Engine e; e.prepare (kSr, kBlock); e.setSample (bright);
+        EngineParams p; p.source = 1; p.mix = 1.0f; p.bloom = 0.0f; p.filterType = type; p.cutoffHz = cutoff; p.resonance = res;
+        auto r = run (e, p, 2.0, 0.0);
+        return std::make_pair (r.ok && r.maxPeak <= 1.0f, rmsAt (r.out, 1.0, 1.0));
+    };
+    const auto off = level (0, 1200, 0.2f), lowCut = level (1, 300, 0.2f), highCut = level (3, 300, 0.2f), loud = level (2, 4000, 1.0f);
+    CHECK (lowCut.first && lowCut.second < 0.2f * off.second, "LOW at 300 Hz takes most of a 4 kHz sound away");
+    CHECK (highCut.first && highCut.second > 0.6f * off.second, "HIGH at 300 Hz lets it through");
+    CHECK (loud.first, "BAND at full RESONANCE on its own note stays in range");
+}
+
+static void testModulation()
+{
+    std::printf ("\nLFOS and MOD\n");
+    auto tone = makeTone();
+    Engine e; e.prepare (kSr, kBlock); e.setSample (tone);
+    EngineParams p; p.source = 1; p.mix = 1.0f;
+    p.lfo[0] = { 0, 2.0f, 0 };
+    p.mod[0] = { kSrcLfo1, kDstPosition, 1.0f };
+    float lo = 1.0f, hi = 0.0f, modLo = 1.0f, modHi = -1.0f;
+    auto r = run (e, p, 2.0, 0.0, [&] (int pos, EngineParams&, Transport&)
+    {
+        if (pos > (int) kSr / 2)
+        {
+            lo = std::min (lo, e.shownPosition.load()); hi = std::max (hi, e.shownPosition.load());
+            modLo = std::min (modLo, e.shownMod[0].load()); modHi = std::max (modHi, e.shownMod[0].load());
+        }
+    });
+    CHECK (r.ok && hi - lo > 0.3f, "LFO 1 on POSITION sweeps the read window (%.2f to %.2f)", (double) lo, (double) hi);
+    CHECK (modHi > 0.5f && modLo < -0.5f, "and the MOD row shows what it adds");
+    for (int shape = 0; shape < 5; ++shape)
+        for (int dst = 1; dst < kNumModTargets; ++dst)
+        {
+            Engine x; x.prepare (kSr, kBlock); x.setSample (tone);
+            EngineParams q; q.source = 1; q.keys = true; q.filterType = 1;
+            q.lfo[0] = { shape, 7.0f, 0 }; q.lfo[1] = { 4 - shape, 0.5f, 5 };
+            q.mod[0] = { kSrcLfo1, dst, 1.0f }; q.mod[1] = { kSrcLfo2, dst, -1.0f }; q.mod[2] = { kSrcEnv, dst, 1.0f }; q.mod[3] = { kSrcVel, dst, -0.7f };
+            Transport t; t.hasHost = true; t.playing = true;
+            auto rr = run (x, q, 0.6, 0.0, {}, t, [] (int pos, int len, juce::MidiBuffer& m) { note (m, pos, len, 64, 0.05, 0.4); });
+            if (! rr.ok || rr.maxPeak > 2.0f) { CHECK (false, "shape %d on target %d stays finite (peak %.2f)", shape, dst, (double) rr.maxPeak); return; }
+        }
+    CHECK (true, "every LFO shape on every target, synced and free, stays finite and in range");
+}
+
+static void testPlayModes()
+{
+    std::printf ("\nPLAY, LOOP and BOUNCE\n");
+    auto tone = makeTone();   // 2 seconds long
+    auto play = [&] (int mode, float speed, double off)
+    {
+        Engine e; e.prepare (kSr, kBlock); e.setSample (tone);
+        EngineParams p; p.source = 1; p.keys = true; p.mix = 1.0f; p.bloom = 0.0f; p.playMode = mode; p.speed = speed;
+        p.position = 0.0f; p.loopLen = 0.25f; p.releaseS = 0.1f;
+        return run (e, p, 5.0, 0.0, {}, {}, [off] (int pos, int len, juce::MidiBuffer& m) { note (m, pos, len, 60, 0.0, off); });
+    };
+    const auto once = play (kPlay, 1.0f, 4.5);
+    CHECK (once.ok && rmsAt (once.out, 0.5, 0.5) > 0.02f && rmsAt (once.out, 3.0, 1.0) < 1.0e-3f, "PLAY plays the sound once and the note ends with it");
+    const auto twice = play (kPlay, 2.0f, 4.5);
+    CHECK (twice.ok && rmsAt (twice.out, 1.6, 0.5) < 1.0e-3f, "at 200%% SPEED it's over in half the time");
+    const auto loop = play (kLoop, 1.0f, 4.5);
+    CHECK (loop.ok && rmsAt (loop.out, 3.5, 0.5) > 0.02f, "LOOP keeps going while the note is held");
+    const auto bounce = play (kBounce, -1.5f, 4.5);
+    CHECK (bounce.ok && rmsAt (bounce.out, 3.5, 0.5) > 0.02f, "BOUNCE backwards keeps going too");
+    for (int mode : { kPlay, kLoop, kBounce })
+    {
+        Engine e; e.prepare (kSr, kBlock); e.setSample (tone);
+        EngineParams p; p.source = 1; p.playMode = mode; p.speed = -2.0f; p.loopLen = 0.02f; p.position = 1.0f;
+        auto r = run (e, p, 2.0, 0.0);
+        CHECK (r.ok && r.maxPeak <= 1.0f && rmsAt (r.out, 1.0, 1.0) > 0.01f, "%s without KEYS plays on its own and stays in range", playModes()[(size_t) mode].c_str());
+    }
+}
+
+static void testMpe()
+{
+    std::printf ("\nMPE\n");
+    auto tone = makeTone();
+    Engine e; e.prepare (kSr, kBlock); e.setSample (tone);
+    EngineParams p; p.source = 1; p.keys = true; p.mpe = true; p.bendRange = 48; p.mod[0] = { kSrcPressure, kDstLevel, 1.0f };
+    auto r = run (e, p, 2.0, 0.0, {}, {}, [] (int pos, int len, juce::MidiBuffer& m)
+    {
+        auto at = [&] (double t, juce::MidiMessage msg) { const int s = (int) (t * kSr); if (s >= pos && s < pos + len) m.addEvent (msg, s - pos); };
+        at (0.1, juce::MidiMessage::noteOn (2, 60, 0.8f));
+        at (0.2, juce::MidiMessage::noteOn (3, 64, 0.8f));
+        at (0.5, juce::MidiMessage::pitchWheel (2, 16383));
+        at (0.6, juce::MidiMessage::channelPressureChange (3, 120));
+        at (0.7, juce::MidiMessage::controllerEvent (3, 74, 100));
+        at (1.4, juce::MidiMessage::noteOff (2, 60));
+        at (1.5, juce::MidiMessage::noteOff (3, 64));
+    });
+    CHECK (r.ok && r.maxPeak <= 2.0f && rmsAt (r.out, 0.8, 0.4) > 0.01f, "notes on their own channels play, bend and press without trouble");
+}
+
+static void testBuiltins()
+{
+    std::printf ("\nBUILT-IN SOUNDS\n");
+    for (int i = 0; i < kNumBuiltins; ++i)
+    {
+        auto s = makeBuiltin (i, 48000.0);
+        bool ok = s != nullptr && s->audio.getNumChannels() == 2 && s->audio.getNumSamples() > 48000 * 3 && finite (s->audio)
+                  && (int) s->overview.size() == Engine::kOverviewBins;
+        const float pk = ok ? s->audio.getMagnitude (0, s->audio.getNumSamples()) : 0.0f;
+        CHECK (ok && pk > 0.3f && pk < 0.45f, "%s is made, finite and at a sensible level (peak %.2f)", builtinName (i), (double) pk);
+    }
+}
+
 int main()
 {
     testWindows();
@@ -499,6 +744,13 @@ int main()
     testRise();
     testKeys();
     testStop();
+    testSameAsBefore();
+    testEnvelope();
+    testFilter();
+    testModulation();
+    testPlayModes();
+    testMpe();
+    testBuiltins();
     std::printf ("\n%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

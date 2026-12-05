@@ -34,7 +34,8 @@ bool FreezePad::hitTest (int x, int y)
 
 void FreezePad::set (bool v)
 {
-    if (attach) attach->setValueAsCompleteGesture (v ? 1.0f : 0.0f);
+    // a touch the host can record: it stays open while HOLD is on, so the whole hold is written as automation
+    proc.touchParam ("freeze", v ? 1.0f : 0.0f);
 }
 
 void FreezePad::mouseDown (const juce::MouseEvent& e)
@@ -137,8 +138,10 @@ void MoodCard::paint (juce::Graphics& g)
         g.setColour (isMouseOver() ? col::hi : col::edge);
         g.drawRoundedRectangle (r, 8.0f, 1.0f);
     }
-    text (g, 12.0f, 14.0f, moodName (mood), active ? juce::Colours::white : col::ink, 12.5f, W::extraBold, -1, 2.4f);
-    text (g, 12.0f, 36.0f, moodLine (mood), active ? juce::Colours::white.withAlpha (0.9f) : col::muted, 8.5f, W::regular);
+    text (g, 10.0f, 14.0f, moodName (mood), active ? juce::Colours::white : col::ink, 12.0f, W::extraBold, -1, 2.0f);
+    g.setColour (active ? juce::Colours::white.withAlpha (0.9f) : col::muted);
+    g.setFont (LnF::inter (W::regular, 8.0f));
+    g.drawFittedText (moodLine (mood), juce::Rectangle<int> (10, 34, getWidth() - 16, 22), juce::Justification::topLeft, 2, 0.9f);
 }
 
 // ============================================================================ GoButton
@@ -281,10 +284,10 @@ MoodRow::MoodRow (LumnAudioProcessor& p)
 
 void MoodRow::resized()
 {
-    for (int m = 0; m < kNumMoods; ++m) cards[(size_t) m]->setBounds (152 + m * 136, 13, 126, 62);
-    riseBars.setBounds (708, 27, 116, 19);
-    curve.setBounds (706, 50, 168, 30);
-    go.setBounds (898, 14, 60, 60);
+    for (int m = 0; m < kNumMoods; ++m) cards[(size_t) m]->setBounds (118 + m * 104, 13, 98, 62);
+    riseBars.setBounds (552, 27, 84, 19);
+    curve.setBounds (550, 50, 88, 30);
+    go.setBounds (646, 16, 56, 56);
 }
 
 void MoodRow::update()
@@ -300,10 +303,9 @@ void MoodRow::update()
 
 void MoodRow::paint (juce::Graphics& g)
 {
-    panelTitle (g, 14.0f, 14.0f, "MOOD", "one tap sets the whole cloud");
+    panelTitle (g, 14.0f, 14.0f, "MOOD", "one tap sets it all");
     g.setColour (col::edge);
-    g.fillRect (696.0f, 12.0f, 1.0f, (float) getHeight() - 24.0f);
-    text (g, 708.0f, 13.0f, "RISE OVER", col::muted, 7.5f, W::bold, -1, 2.2f);
-    text (g, 830.0f, 31.0f, "bars", col::muted, 8.5f, W::regular);
+    g.fillRect (542.0f, 12.0f, 1.0f, (float) getHeight() - 24.0f);
+    text (g, 552.0f, 13.0f, "RISE OVER BARS", col::muted, 7.0f, W::bold, -1, 1.6f);
 }
 } // namespace lumn::ui

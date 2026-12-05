@@ -23,6 +23,8 @@ Engine::Engine()
 {
     for (auto& g : grains) g.active = false;
     for (auto& n : shownNotes) n = -1;
+    for (auto& l : shownLfo) l = 0.0f;
+    for (auto& m : shownMod) m = 0.0f;
 }
 
 void Engine::prepare (double sampleRate, int maxBlock)
@@ -37,6 +39,9 @@ void Engine::prepare (double sampleRate, int maxBlock)
     reverb.setSampleRate (sr);
     for (auto* s : { &mixS, &inS, &outS, &toneS, &widthS, &bloomS }) s->reset (sr, 0.05);
     toneCoef = 1.0f - std::exp (-2.0f * kPi * 700.0f / (float) sr);
+    svf.prepare ({ sr, (juce::uint32) maxBlock, 2 });
+    followAtt = 1.0f - std::exp (-1.0f / (0.005f * (float) sr));
+    followRel = 1.0f - std::exp (-1.0f / (0.15f * (float) sr));
     reset();
 }
 
@@ -61,6 +66,13 @@ void Engine::reset()
     filledSeconds = 0;
     oldSample.reset(); oldFadeLeft = 0;
     runGain = 1.0f; wasRunning = true;
+    headG = 0.0; dirG = 1; lastMode = 0; lastPosition = -1.0f;
+    svf.reset(); lastFilterType = 0;
+    lfoPhase.fill (0.0); lfoHeld.fill (0.0f); lfoNow.fill (0.0f);
+    modWheel = chanPressure = chanSlide = lastVel = 0.0f;
+    chBend.fill (0.0f); chPress.fill (0.0f); chSlide.fill (0.0f);
+    inFollow = 0.0f;
+    samplesDone = 0;
 }
 
 float Engine::window (int shape, float t)
@@ -198,11 +210,13 @@ void Engine::updateRise (const EngineParams& p, const Transport& t, int n)
     else riseK = std::max (0.0f, riseK - (float) n / (float) (0.06 * sr));   // after the drop it falls back quickly
 }
 
-void Engine::noteOn (int note, float vel)
+void Engine::noteOn (int note, float vel, int channel)
 {
     ++notesSeen;
+    lastVel = juce::jlimit (0.0f, 1.0f, vel);
+    lastNoteOn = (int) ((samplesDone + midiOffset) & 0x7fffffff);
     Voice* v = nullptr;
-    for (auto& c : voices) if (c.active && c.note == note) { v = &c; break; }     // the same key again
+    for (auto& c : voices) if (c.active && c.note == note && (! curMpe || c.channel == channel)) { v = &c; break; }     // the same key again
     if (v == nullptr) for (auto& c : voices) if (! c.active) { v = &c; break; }
     if (v == nullptr)
     {
@@ -220,12 +234,16 @@ void Engine::noteOn (int note, float vel)
     v->note = note;
     v->vel = juce::jlimit (0.0f, 1.0f, vel);
     v->order = ++voiceCounter;
+    v->decaying = false;
+    v->head = -1.0;
+    v->dir = 1;
+    v->channel = channel;
 }
 
-void Engine::noteOff (int note)
+void Engine::noteOff (int note, int channel)
 {
     for (auto& v : voices)
-        if (v.active && v.held && v.note == note)
+        if (v.active && v.held && v.note == note && (! curMpe || v.channel == channel))
         {
             v.held = false;
             v.sustained = sustainPedal;
@@ -244,15 +262,160 @@ void Engine::releaseAll (bool sustainOnly)
 
 void Engine::handleMidi (const juce::MidiMessage& m)
 {
-    if (m.isNoteOn()) noteOn (m.getNoteNumber(), m.getFloatVelocity());
-    else if (m.isNoteOff()) noteOff (m.getNoteNumber());
+    const int ch = juce::jlimit (1, 16, m.getChannel());
+    const bool perNote = curMpe && ch != 1;   // MPE: channel 1 speaks for every note, the others for one note each
+    if (m.isNoteOn()) noteOn (m.getNoteNumber(), m.getFloatVelocity(), ch);
+    else if (m.isNoteOff()) noteOff (m.getNoteNumber(), ch);
     else if (m.isSustainPedalOn()) sustainPedal = true;
     else if (m.isSustainPedalOff()) { sustainPedal = false; releaseAll (true); }
     else if (m.isAllNotesOff() || m.isAllSoundOff()) { sustainPedal = false; releaseAll (false); }
-    else if (m.isPitchWheel()) bendSemis = 2.0f * (float) (m.getPitchWheelValue() - 8192) / 8192.0f;
+    else if (m.isPitchWheel())
+    {
+        if (perNote) chBend[(size_t) ch - 1] = 48.0f * (float) (m.getPitchWheelValue() - 8192) / 8192.0f;
+        else bendSemis = curBendRange * (float) (m.getPitchWheelValue() - 8192) / 8192.0f;
+    }
+    else if (m.isChannelPressure())
+    {
+        const float v = (float) m.getChannelPressureValue() / 127.0f;
+        if (perNote) chPress[(size_t) ch - 1] = v; else chanPressure = v;
+    }
+    else if (m.isAftertouch()) chanPressure = (float) m.getAfterTouchValue() / 127.0f;
+    else if (m.isController())
+    {
+        const float v = (float) m.getControllerValue() / 127.0f;
+        if (m.getControllerNumber() == 1) modWheel = v;
+        else if (m.getControllerNumber() == 74) { if (perNote) chSlide[(size_t) ch - 1] = v; else chanSlide = v; }
+    }
 }
 
-void Engine::startGrain (const EngineParams& p, float rk, const SampleData* smp, float noteSemis, int voice)
+void Engine::advanceHead (double& h, int& dir, double step, int mode, double lo, double hi, double startAt, bool& ended) const
+{
+    h += step * (double) dir;
+    const double w = std::max (1.0e-6, hi - lo);
+    switch (mode)
+    {
+        case kPlay:
+            if (h > 1.0 || h < 0.0) { ended = true; h = startAt; }
+            break;
+        case kLoop:
+            if (h > hi) h = lo + std::fmod (h - lo, w);
+            else if (h < lo) h = hi - std::fmod (lo - h, w);
+            break;
+        case kBounce:
+            for (int k = 0; k < 4 && (h > hi || h < lo); ++k)
+            {
+                if (h > hi) { h = hi - (h - hi); dir = -dir; }
+                if (h < lo) { h = lo + (lo - h); dir = -dir; }
+            }
+            h = juce::jlimit (lo, hi, h);
+            break;
+        default: break;
+    }
+}
+
+float Engine::applyMods (const EngineParams& p, EngineParams& pm, const Transport& t, int offset, int count)
+{
+    // the LFOs move on, synced to the host's beat when SYNC is set
+    const double bpmNow = t.bpm > 1.0 ? t.bpm : 120.0;
+    for (int k = 0; k < kNumLfos; ++k)
+    {
+        const auto& l = p.lfo[(size_t) k];
+        const double q = lfoSyncQuarters (l.sync);
+        double ph = lfoPhase[(size_t) k];
+        double next;
+        if (q > 0.0 && t.hasHost && t.playing)
+            next = std::fmod (std::max (0.0, t.ppq + (double) offset / sr * bpmNow / 60.0) / q, 1.0);
+        else
+        {
+            const double hz = q > 0.0 ? bpmNow / 60.0 / q : (double) l.rateHz;
+            next = std::fmod (ph + hz * (double) count / sr, 1.0);
+        }
+        if (next < ph) lfoHeld[(size_t) k] = lfoRng.nextFloat() * 2.0f - 1.0f;   // a new cycle: RANDOM picks again
+        lfoPhase[(size_t) k] = next;
+        const float x = (float) next;
+        float v = 0.0f;
+        switch (l.shape)
+        {
+            case 0: v = std::sin (2.0f * kPi * x); break;
+            case 1: v = 1.0f - 4.0f * std::abs (x - 0.5f); break;          // starts low, peaks halfway
+            case 2: v = 2.0f * x - 1.0f; break;
+            case 3: v = x < 0.5f ? 1.0f : -1.0f; break;
+            default: v = lfoHeld[(size_t) k]; break;
+        }
+        lfoNow[(size_t) k] = v;
+    }
+
+    pm = p;
+    float level = 1.0f;
+    bool any = false;
+    for (const auto& md : p.mod) if (md.src != kSrcOff && md.dst != kDstOff && md.amt != 0.0f) { any = true; break; }
+    if (! any)
+    {
+        for (auto& m : shownMod) m = 0.0f;
+        return level;
+    }
+
+    // the sources, each -1..1 (LFOs) or 0..1
+    float env = 0.0f, press = chanPressure, slide = chanSlide;
+    if (p.keys)
+    {
+        for (auto& v : voices) if (v.active) env = std::max (env, v.env);
+        if (curMpe)
+        {
+            press = slide = 0.0f;
+            for (auto& v : voices)
+                if (v.active && (v.held || v.sustained))
+                {
+                    press = std::max (press, chPress[(size_t) v.channel - 1]);
+                    slide = std::max (slide, chSlide[(size_t) v.channel - 1]);
+                }
+        }
+    }
+    else env = std::min (1.0f, inFollow * 2.5f);
+    const float src[kNumModSources] = { 0.0f, lfoNow[0], lfoNow[1], env, lastVel, modWheel, press, slide };
+
+    static const std::array<const ParamDef*, kNumModTargets> targetDefs = []
+    {
+        std::array<const ParamDef*, kNumModTargets> d {};
+        for (int k = 0; k < kNumModTargets; ++k) d[(size_t) k] = *modTargetParam (k) != 0 ? findDef (modTargetParam (k)) : nullptr;
+        return d;
+    }();
+    for (size_t r = 0; r < p.mod.size(); ++r)
+    {
+        const auto& md = p.mod[r];
+        shownMod[r] = 0.0f;
+        if (md.src <= kSrcOff || md.src >= kNumModSources || md.dst <= kDstOff || md.dst >= kNumModTargets || md.amt == 0.0f) continue;
+        const float a = md.amt * src[md.src];
+        shownMod[r] = juce::jlimit (-1.0f, 1.0f, a);
+        const auto* def = targetDefs[(size_t) md.dst];
+        auto nudge = [&a, def] (float& field, const char*, float unitScale)
+        {
+            if (def != nullptr) field = fromNorm (*def, toNorm (*def, field / unitScale) + a) * unitScale;
+        };
+        switch (md.dst)
+        {
+            case kDstSize:      nudge (pm.sizeMs, "grain_size", 1.0f); break;
+            case kDstDensity:   nudge (pm.density, "density", 1.0f); break;
+            case kDstSpray:     nudge (pm.sprayMs, "spray", 1.0f); break;
+            case kDstPosition:  nudge (pm.position, "position", 0.01f); break;
+            case kDstPitch:     pm.pitchSt = juce::jlimit (-36.0f, 36.0f, pm.pitchSt + 12.0f * a); break;
+            case kDstDrift:     nudge (pm.driftCt, "drift", 1.0f); break;
+            case kDstReverse:   nudge (pm.reverse, "reverse", 0.01f); break;
+            case kDstCutoff:    nudge (pm.cutoffHz, "cutoff", 1.0f); break;
+            case kDstResonance: nudge (pm.resonance, "resonance", 0.01f); break;
+            case kDstTone:      nudge (pm.tone, "tone", 0.01f); break;
+            case kDstBloom:     nudge (pm.bloom, "bloom", 0.01f); break;
+            case kDstWidth:     nudge (pm.width, "width", 0.01f); break;
+            case kDstMix:       nudge (pm.mix, "mix", 0.01f); break;
+            case kDstSpeed:     nudge (pm.speed, "speed", 0.01f); break;
+            case kDstLevel:     level = juce::jlimit (0.0f, 2.0f, level * (1.0f + a)); break;
+            default: break;
+        }
+    }
+    return level;
+}
+
+void Engine::startGrain (const EngineParams& p, float rk, const SampleData* smp, double centreFrac, float noteSemis, int voice)
 {
     const bool useSample = p.source == 1;
     if (useSample && smp == nullptr) return;
@@ -278,7 +441,7 @@ void Engine::startGrain (const EngineParams& p, float rk, const SampleData* smp,
     const double span = (double) lenS * step;
     if (L - span - 4.0 < 0.0) return;
 
-    const double centre = (double) shownPosition.load() * L;   // shownPosition is the scanned position, set per block
+    const double centre = centreFrac * L;   // CLOUD: the scanned position, set per block. PLAY, LOOP, BOUNCE: the head
     const double srcRate = useSample ? smp->sampleRate : sr;   // spray is counted in the source's own samples
     const double spray = (double) p.sprayMs * 0.001 * srcRate * (rng.nextDouble() * 2.0 - 1.0);
     const double start = juce::jlimit (0.0, L - span - 4.0, centre + spray - span * 0.5);
@@ -322,6 +485,8 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
     hostSync = t.hasHost;
     inS.setTargetValue (juce::Decibels::decibelsToGain (p.inDb));
     outS.setTargetValue (juce::Decibels::decibelsToGain (p.outDb));
+    curMpe = p.mpe;
+    curBendRange = p.bendRange;
 
     // ---- input: keep the dry sound and record it into the last 8 seconds
     float inPk = 0.0f;
@@ -332,7 +497,9 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
         const float r = (nch > 1 ? buffer.getSample (1, i) : buffer.getSample (0, i)) * g;
         dry.setSample (0, i, l);
         dry.setSample (1, i, r);
-        inPk = std::max (inPk, std::max (std::abs (l), std::abs (r)));
+        const float a = std::max (std::abs (l), std::abs (r));
+        inPk = std::max (inPk, a);
+        inFollow += (a > inFollow ? followAtt : followRel) * (a - inFollow);   // the ENVELOPE source with KEYS off
     }
     if (! p.freeze)
     {
@@ -372,7 +539,8 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
         }
     }
     const float tri = p.scan == 0 ? 0.5f : 1.0f - std::abs (2.0f * phase - 1.0f);
-    shownPosition = reflect01 (p.position + 0.35f * (tri - 0.5f));
+    const float cloudPos = reflect01 (p.position + 0.35f * (tri - 0.5f));
+    shownPosition = cloudPos;
 
     auto smp = getSample();
     // a cleared or replaced sound: its grains fade out over a moment instead of stopping dead
@@ -394,6 +562,44 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
         lastSample = smp;
     }
     const bool useSample = p.source == 1;
+
+    // ---- PLAY, LOOP and BOUNCE: a head that moves through the sound
+    const int mode = juce::jlimit (0, 3, p.playMode);
+    const double srcLen = useSample ? (smp ? (double) smp->audio.getNumSamples() : 1.0) : (double) std::max (1, filled);
+    const double rateK = useSample && smp ? smp->sampleRate / sr : 1.0;
+    auto windowFor = [mode] (const EngineParams& q, double& lo, double& hi, double& startAt)
+    {
+        const double len = juce::jlimit (0.02, 1.0, (double) q.loopLen);
+        if (mode == kLoop || mode == kBounce)
+        {
+            lo = juce::jlimit (0.0, 1.0 - len, (double) q.position);
+            hi = lo + len;
+        }
+        else { lo = 0.0; hi = 1.0; }
+        startAt = mode == kPlay ? (double) juce::jlimit (0.0f, 1.0f, q.position) : (q.speed < 0.0f && mode == kLoop ? hi : lo);
+    };
+    if (mode != kCloud)
+    {
+        double lo, hi, st;
+        windowFor (p, lo, hi, st);
+        if (mode != lastMode || std::abs (p.position - lastPosition) > 1.0e-4f)
+        {
+            headG = st;   // a new mode, or POSITION moved: the head starts over from there
+            dirG = 1;
+        }
+        double h = headG;
+        if (p.keys)
+        {
+            const Voice* newest = nullptr;   // with KEYS on the screen follows the newest note
+            for (auto& v : voices)
+                if (v.active && v.head >= 0.0 && (newest == nullptr || v.order > newest->order)) newest = &v;
+            h = newest != nullptr ? newest->head : st;
+        }
+        shownPosition = (float) juce::jlimit (0.0, 1.0, h);
+    }
+    lastMode = mode;
+    lastPosition = p.position;
+
     shownSourceSample = useSample;
     const double Lshow = useSample ? (smp ? (double) smp->audio.getNumSamples() : 1.0) : (double) liveCap;
     if (useSample) shownCentre = shownPosition.load();
@@ -407,7 +613,6 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
 
     // ---- grains
     wet.clear();
-    const float dens = p.density * (1.0f + 2.0f * rk);
     auto* wl = wet.getWritePointer (0);
     auto* wr = wet.getWritePointer (1);
     // KEYS: turning it on or off lets every note go quietly
@@ -418,14 +623,25 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
         sustainPedal = false;
         lastKeys = p.keys;
     }
-    const float attackCoef = 1.0f - std::exp (-1.0f / (0.008f * (float) sr));
+    // the KEYS envelope. At its defaults (attack 8 ms, sustain 100%) it is exactly 0.2.2's.
+    const float atk = std::abs (p.attackS - 0.008f) < 1.0e-5f ? 0.008f : std::max (0.001f, p.attackS);
+    const float attackCoef = 1.0f - std::exp (-1.0f / (atk * (float) sr));
     const float releaseCoef = std::exp (std::log (0.001f) / (std::max (0.02f, p.releaseS) * (float) sr));   // -60 dB after RELEASE
+    const bool useDecay = p.sustain < 0.999f;
+    const float sus = juce::jlimit (0.0f, 1.0f, p.sustain);
+    const float decayCoef = std::exp (std::log (0.001f) / (std::max (0.001f, p.decayS) * (float) sr));
     static const juce::MidiBuffer noMidi;
     const auto& mb = midi != nullptr ? *midi : noMidi;
     auto midiIt = mb.cbegin();
     const auto midiEnd = mb.cend();
     if (! p.keys)
-        for (const auto ev : mb) if (ev.getMessage().isNoteOn()) ++notesSeen;   // so the screen can say notes are arriving
+        for (const auto ev : mb)
+        {
+            // with KEYS off, notes only count (so the screen can say they arrive) and set VELOCITY; the wheel, pressure and slide still move the MOD rows
+            const auto m = ev.getMessage();
+            if (m.isNoteOn()) { ++notesSeen; lastVel = m.getFloatVelocity(); lastNoteOn = (int) ((samplesDone + ev.samplePosition) & 0x7fffffff); }
+            else if (m.isController() || m.isChannelPressure() || m.isAftertouch() || m.isPitchWheel()) handleMidi (m);
+        }
     const bool run = shouldRun (p, t);
     running = run;
     heldByHost = ! p.stop && ! run;
@@ -435,33 +651,97 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
         for (auto& v : voices) v.untilNext = 0.0;
     }
     wasRunning = run;
+
+    if (p.filterType != lastFilterType)
+    {
+        if (lastFilterType == 0) svf.reset();
+        lastFilterType = p.filterType;
+    }
+
+    EngineParams pm = p;
+    float level = 1.0f, dens = p.density * (1.0f + 2.0f * rk);
+    double lo = 0.0, hi = 1.0, startAt = 0.0, headStep = 0.0;
+    constexpr int kChunk = 32;
     for (int i = 0; i < n; ++i)
     {
+        if ((i % kChunk) == 0)
+        {
+            // every 32 samples: the LFOs, the MOD rows, the filter and the head's speed catch up
+            level = applyMods (p, pm, t, i, std::min (kChunk, n - i));
+            dens = pm.density * (1.0f + 2.0f * rk);
+            if (pm.filterType > 0)
+            {
+                using FT = juce::dsp::StateVariableTPTFilterType;
+                svf.setType (pm.filterType == 1 ? FT::lowpass : pm.filterType == 2 ? FT::bandpass : FT::highpass);
+                svf.setCutoffFrequency (juce::jlimit (20.0f, (float) (0.45 * sr), pm.cutoffHz));
+                const float r = juce::jlimit (0.0f, 1.0f, pm.resonance);
+                svf.setResonance (0.6f + 11.0f * r * r);
+            }
+            if (mode != kCloud)
+            {
+                windowFor (pm, lo, hi, startAt);
+                headStep = (double) pm.speed * rateK / srcLen;
+            }
+        }
         if (p.keys)
         {
             for (; midiIt != midiEnd && (*midiIt).samplePosition <= i; ++midiIt)
+            {
+                midiOffset = (*midiIt).samplePosition;
                 handleMidi ((*midiIt).getMessage());
+            }
             for (int vi = 0; vi < kMaxVoices; ++vi)
             {
                 auto& v = voices[(size_t) vi];
                 if (! v.active) continue;
-                if (v.held || v.sustained) v.env += attackCoef * (1.0f - v.env);
+                if (v.held || v.sustained)
+                {
+                    if (! v.decaying)
+                    {
+                        v.env += attackCoef * (1.0f - v.env);
+                        if (useDecay && v.env >= 0.99f) v.decaying = true;
+                    }
+                    else v.env = sus + (v.env - sus) * decayCoef;
+                }
                 else if ((v.env *= releaseCoef) < 0.001f) { v.active = false; continue; }
+                double centre = cloudPos;
+                if (mode != kCloud)
+                {
+                    if (v.head < 0.0) { v.head = startAt; v.dir = 1; }
+                    bool ended = false;
+                    advanceHead (v.head, v.dir, headStep, mode, lo, hi, startAt, ended);
+                    if (ended)
+                    {
+                        // PLAY reached the end of the sound: the note lets go and fades from there
+                        v.head = headStep >= 0.0 ? 1.0 : 0.0;
+                        v.held = v.sustained = false;
+                    }
+                    centre = v.head;
+                }
                 if (! run) continue;   // STOP: notes keep their place, but start no grains
                 v.untilNext -= 1.0;
                 if (v.untilNext <= 0.0)
                 {
-                    startGrain (p, rk, smp.get(), (float) (v.note - kRootNote) + bendSemis, vi);
+                    float ns = (float) (v.note - kRootNote) + bendSemis;
+                    if (curMpe) ns += chBend[(size_t) v.channel - 1];
+                    startGrain (pm, rk, smp.get(), centre, ns, vi);
                     v.untilNext += sr / std::max (0.5f, dens) * (0.7 + 0.6 * rng.nextDouble());
                 }
             }
         }
         else if (run)
         {
+            double centre = cloudPos;
+            if (mode != kCloud)
+            {
+                bool ended = false;
+                advanceHead (headG, dirG, headStep, mode, lo, hi, startAt, ended);
+                centre = headG;
+            }
             untilNext -= 1.0;
             if (untilNext <= 0.0)
             {
-                startGrain (p, rk, smp.get());
+                startGrain (pm, rk, smp.get(), centre);
                 untilNext += sr / std::max (0.5f, dens) * (0.7 + 0.6 * rng.nextDouble());
             }
         }
@@ -493,6 +773,12 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
             g.pos += g.step;
             if (++g.age >= g.length) g.active = false;
         }
+        if (pm.filterType > 0)
+        {
+            wl[i] = svf.processSample (0, wl[i]);
+            wr[i] = svf.processSample (1, wr[i]);
+        }
+        if (level != 1.0f) { wl[i] *= level; wr[i] *= level; }
         if (oldFadeLeft > 0) --oldFadeLeft;
     }
     if (oldFadeLeft <= 0 && oldSample != nullptr)
@@ -500,9 +786,10 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
         for (auto& g : grains) if (g.fromOld) g.active = false;
         oldSample.reset();
     }
+    if (pm.filterType > 0) svf.snapToZero();
     {
         int k = 0;
-        if (p.keys) for (; midiIt != midiEnd; ++midiIt) handleMidi ((*midiIt).getMessage());   // anything past the block's end
+        if (p.keys) for (; midiIt != midiEnd; ++midiIt) { midiOffset = n - 1; handleMidi ((*midiIt).getMessage()); }   // anything past the block's end
         for (auto& g : grains)
         {
             if (! g.active || k >= kShownGrains) continue;
@@ -515,17 +802,23 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
         }
         numShown = k;
         int h = 0;
+        float envMax = 0.0f;
         if (p.keys)
             for (auto& v : voices)
+            {
+                if (v.active) envMax = std::max (envMax, v.env);
                 if (v.active && (v.held || v.sustained)) shownNotes[(size_t) h++] = v.note;
+            }
         for (; h < kMaxVoices; ++h) shownNotes[(size_t) h] = -1;
+        shownEnv = p.keys ? envMax : std::min (1.0f, inFollow * 2.5f);
+        for (int k2 = 0; k2 < kNumLfos; ++k2) shownLfo[(size_t) k2] = lfoNow[(size_t) k2];
     }
 
-    // ---- tone, bloom and width on the cloud
-    toneS.setTargetValue (juce::jlimit (-1.0f, 1.0f, p.tone + 0.6f * rk));
-    bloomS.setTargetValue (juce::jlimit (0.0f, 1.0f, p.bloom + 0.3f * rk));
-    widthS.setTargetValue (p.width);
-    mixS.setTargetValue (p.mix + (1.0f - p.mix) * 0.5f * rk);
+    // ---- tone, bloom and width on the cloud (the MOD rows' last values for this block)
+    toneS.setTargetValue (juce::jlimit (-1.0f, 1.0f, pm.tone + 0.6f * rk));
+    bloomS.setTargetValue (juce::jlimit (0.0f, 1.0f, pm.bloom + 0.3f * rk));
+    widthS.setTargetValue (pm.width);
+    mixS.setTargetValue (pm.mix + (1.0f - pm.mix) * 0.5f * rk);
     for (int i = 0; i < n; ++i)
     {
         const float tn = toneS.getNextValue();
@@ -589,5 +882,6 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
     if (n1 > 0) std::copy (wl, wl + n1, specData.begin() + s1);
     if (n2 > 0) std::copy (wl + n1, wl + n1 + n2, specData.begin() + s2);
     specFifo.finishedWrite (n1 + n2);
+    samplesDone += n;
 }
 } // namespace lumn
