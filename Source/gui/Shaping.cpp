@@ -325,7 +325,7 @@ MacroPanel::MacroPanel (LumnAudioProcessor& p) : proc (p)
 {
     for (int i = 0; i < kNumMacros; ++i)
     {
-        knobs[(size_t) i] = std::make_unique<Knob> (p.apvts, "macro" + std::to_string (i + 1), "MACRO " + juce::String (i + 1));
+        knobs[(size_t) i] = std::make_unique<Knob> (p.apvts, "macro" + std::to_string (i + 1), "M" + juce::String (i + 1));
         auto& k = *knobs[(size_t) i];
         k.titleSize = 7.0f; k.valueSize = 8.5f; k.titleH = 11; k.valueH = 12; k.brightValue = true;
         addAndMakeVisible (k);

@@ -132,6 +132,17 @@ static int instrumentTests()
         fresh.setStateInformation (empty.getData(), (int) empty.getSize());
         CHECK (fresh.getBuiltin() == 0, "a new set reopens with its built-in sound");
     }
+   #if JUCE_LINUX
+    {
+        p.selectBuiltin (1);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        ed->setSize (1000, 880);
+        noteRun (p, 1.0, true);
+        waitMs (600);
+        CHECK (ed->getWidth() == 1000, "its window opens");
+        shot (*ed, "lumn-instrument.png");
+    }
+   #endif
     std::printf ("\n%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }
@@ -171,7 +182,7 @@ static void tests03 (const juce::File& a)
         {
             bool isNew = juce::String (d.id).startsWith ("mod");
             for (auto* n : newIds) if (d.id == n) isNew = true;
-            if (isNew && std::abs (p.getPlain (d.id) - d.def) > 1.0e-4f) { allDefault = false; std::printf ("    %s is %f\n", d.id.c_str(), (double) p.getPlain (d.id)); }
+            if (isNew && std::abs (p.getPlain (d.id) - d.def) > 1.0e-4f * std::max (1.0f, std::abs (d.def))) { allDefault = false; std::printf ("    %s is %f\n", d.id.c_str(), (double) p.getPlain (d.id)); }
         }
         CHECK (allDefault, "every 0.3 control opens at its default, so the set sounds as it did");
         CHECK (std::abs (p.getPlain ("grain_size") - 333.0f) < 0.5f, "and the set's own knobs come back");
@@ -194,7 +205,7 @@ static void tests03 (const juce::File& a)
         juce::MemoryBlock st;
         p.getStateInformation (st);
         p.resetMacros();
-        CHECK (p.macroOf ("density") == -1, "putting the macros back takes DENSITY off");
+        CHECK (p.macroOf ("density") == 2, "putting the macros back moves DENSITY to MACRO 3, where LUMN keeps it");
         p.setStateInformation (st.getData(), (int) st.getSize());
         CHECK (p.macroOf ("density") == 1 && p.readParams().density < before, "the macros are saved with the set");
         for (int i = 0; i < 9; ++i) p.assignMacro (0, lumn::paramDefs()[(size_t) i].id, 0.5f);

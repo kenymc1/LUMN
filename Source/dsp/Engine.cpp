@@ -539,7 +539,7 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
         }
     }
     const float tri = p.scan == 0 ? 0.5f : 1.0f - std::abs (2.0f * phase - 1.0f);
-    const float cloudPos = reflect01 (p.position + 0.35f * (tri - 0.5f));
+    float cloudPos = reflect01 (p.position + 0.35f * (tri - 0.5f));
     shownPosition = cloudPos;
 
     auto smp = getSample();
@@ -676,6 +676,14 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& p, c
                 svf.setCutoffFrequency (juce::jlimit (20.0f, (float) (0.45 * sr), pm.cutoffHz));
                 const float r = juce::jlimit (0.0f, 1.0f, pm.resonance);
                 svf.setResonance (0.6f + 11.0f * r * r);
+            }
+            if (mode == kCloud && pm.position != p.position)
+            {
+                // a MOD row on POSITION moves the cloud, and the screen shows where it is
+                cloudPos = reflect01 (pm.position + 0.35f * (tri - 0.5f));
+                shownPosition = cloudPos;
+                shownCentre = useSample ? cloudPos
+                                        : (float) juce::jlimit (0.0, 1.0, 1.0 - (double) std::max (1, filled) * (1.0 - (double) cloudPos) / (double) liveCap);
             }
             if (mode != kCloud)
             {

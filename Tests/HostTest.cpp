@@ -241,13 +241,15 @@ int main (int argc, char** argv)
             juce::MidiBuffer midi;
             float peak = 0.0f; bool ok = true;
             std::mt19937 rng ((unsigned) block);
+            for (auto* q : params) q->setValue (q->getDefaultValue());   // each run starts from LUMN's defaults
             for (int k = 0; k < (int) (sr * 3) / block; ++k)
             {
                 if (k % 7 == 0)   // host-style automation of a random parameter, levels left alone
                 {
                     auto* p = params[(int) (rng() % (unsigned) params.size())];
                     const auto nm = p->getName (64);
-                    if (p->isAutomatable() && nm != "Output" && nm != "Input" && nm != "Bypass" && nm != "Source")
+                    if (p->isAutomatable() && nm != "Output" && nm != "Input" && nm != "Bypass" && nm != "Source"
+                        && nm != "Keys" && nm != "Stop")   // KEYS and STOP silence it on purpose until a note or PLAY
                         p->setValue (std::uniform_real_distribution<float> (0, 1) (rng));
                 }
                 fillInput (buf, sr, (long long) k * block, true);
@@ -259,7 +261,8 @@ int main (int argc, char** argv)
             inst->releaseResources();
         }
 
-        // a mono track
+        // a mono track, from LUMN's defaults
+        for (auto* q : params) q->setValue (q->getDefaultValue());
         inst->setPlayConfigDetails (1, 1, sr, 512);
         {
             juce::AudioProcessor::BusesLayout mono;

@@ -2,7 +2,7 @@
 
 A granular texture engine by McEastlandAudio, in the same family as HITT, CKT and TOXN. Put it on any track and it chops whatever you play into tiny grains, then turns them into pads, risers and atmospheres.
 
-![LUMN](docs/screenshots/lumn-live.png)
+![LUMN 0.3](docs/screenshots/lumn-instrument.png)
 
 - **SOURCE:** LIVE IN grains the last 8 seconds of the track it sits on. SAMPLE grains a sound file: drop a WAV, AIFF, FLAC or OGG onto the GRAIN CLOUD, or press LOAD SOUND, which also offers six built-in sounds (GLASS, CHOIR, STRINGS, AIR, KEYS and SUB, made by LUMN itself). CLEAR (or a right-click on the cloud) unloads it, and UNDO brings it back.
 - **STOP and FOLLOW:** at the top of the GRAIN CLOUD. STOP fades the cloud and its tail out and keeps it quiet until you press PLAY. FOLLOW (on by default) plays the cloud only while your DAW plays, so pressing stop in Live stops LUMN too. In KEYS mode your notes decide.
@@ -25,6 +25,8 @@ A granular texture engine by McEastlandAudio, in the same family as HITT, CKT an
 - **MOOD:** PAD, RISE, ATMOS and SHIMMER set the whole cloud in one tap. **GO** builds a riser over 1, 2, 4 or 8 bars, in time with your track, and lands on the drop.
 
 ![MIDI learn](docs/screenshots/lumn-midi-learn.png)
+
+![LUMN with the keyboard open and the MOD rows](docs/screenshots/lumn-keyboard-mod.png)
 
 VST3 and standalone on Mac and Windows, Audio Unit on Mac. LUMN is an audio effect, so it goes on audio tracks, returns or after a synth. For KEYS and MIDI learn, send it MIDI from a MIDI track (see INSTALL.md). LUMN Instrument goes on a MIDI track. Every control can be automated, and sets made with older versions open and sound exactly as they did.
 
