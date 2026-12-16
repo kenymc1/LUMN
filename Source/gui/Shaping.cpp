@@ -376,6 +376,14 @@ void MacroPanel::paint (juce::Graphics& g)
 KeyboardPanel::KeyboardPanel (LumnAudioProcessor& p) : keys (p.getKeyboardState(), juce::MidiKeyboardComponent::horizontalKeyboard)
 {
     keys.setOctaveForMiddleC (3);   // LUMN calls middle C "C3", as Live does
+    refreshColours();
+    keys.setVelocity (0.8f, true);
+    keys.setWantsKeyboardFocus (false);
+    addAndMakeVisible (keys);
+}
+
+void KeyboardPanel::refreshColours()
+{
     keys.setColour (juce::MidiKeyboardComponent::whiteNoteColourId, juce::Colours::white);
     keys.setColour (juce::MidiKeyboardComponent::blackNoteColourId, col::ink);
     keys.setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId, col::edge);
@@ -385,9 +393,7 @@ KeyboardPanel::KeyboardPanel (LumnAudioProcessor& p) : keys (p.getKeyboardState(
     keys.setColour (juce::MidiKeyboardComponent::upDownButtonBackgroundColourId, col::soft);
     keys.setColour (juce::MidiKeyboardComponent::upDownButtonArrowColourId, col::lo);
     keys.setColour (juce::MidiKeyboardComponent::textLabelColourId, col::muted);
-    keys.setVelocity (0.8f, true);
-    keys.setWantsKeyboardFocus (false);
-    addAndMakeVisible (keys);
+    keys.repaint();
 }
 
 void KeyboardPanel::resized()

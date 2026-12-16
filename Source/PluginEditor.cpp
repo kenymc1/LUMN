@@ -94,6 +94,8 @@ LumnAudioProcessorEditor::LumnAudioProcessorEditor (LumnAudioProcessor& p)
     for (auto* c : simpleOnly) board.addChildComponent (c);
     for (auto* c : fullOnly) board.addChildComponent (c);
     board.addChildComponent (keyboard);
+    board.addAndMakeVisible (themePicker);
+    seenThemeChanges = col::themeChanges();
     board.addAndMakeVisible (overlay);   // over everything but the About splash
     logoHotspot.setTooltip ("About LUMN: the version, and how to use LUMN with a MIDI controller.");
     logoHotspot.onClick = [this] { about.show(); };
@@ -261,6 +263,7 @@ void LumnAudioProcessorEditor::layout()
     dragOut.setBounds (700, ib, 170, 26);
     keyboardBtn.setBounds (878, ib, 106, 26);
     keyboard.setBounds (16, pageH() + 4, 968, keyboardH - 16);
+    themePicker.setBounds (16, pageH() - 34, 120, 24);
     board.repaint();
 }
 
@@ -317,6 +320,7 @@ juce::String LumnAudioProcessorEditor::hoverText() const
 
 void LumnAudioProcessorEditor::timerCallback()
 {
+    if (col::themeChanges() != seenThemeChanges) applyThemeChange();
     if (proc.getPage() != page) setPage (proc.getPage());
     presetBar.refresh();
     display.update();
@@ -422,6 +426,75 @@ void LumnAudioProcessorEditor::LearnOverlay::paint (juce::Graphics& g)
         }
     };
     visit (ed.board);
+}
+
+//============================================================================== colour themes
+/** Another window (or this one) picked a new theme: repaint everything in it. */
+void LumnAudioProcessorEditor::applyThemeChange()
+{
+    seenThemeChanges = col::themeChanges();
+    lnf.refreshColours();
+    keyboard.refreshColours();
+    board.sendLookAndFeelChange();
+    repaint();
+    board.repaint();
+}
+
+int LumnAudioProcessorEditor::ThemePicker::hit (juce::Point<float> p) const
+{
+    for (int i = 0; i < col::numThemes; ++i)
+    {
+        const juce::Point<float> c (swatchX0 + (float) i * swatchStep, (float) getHeight() * 0.5f);
+        if (p.getDistanceFrom (c) <= swatchR + 3.0f) return i;
+    }
+    return -1;
+}
+
+void LumnAudioProcessorEditor::ThemePicker::paint (juce::Graphics& g)
+{
+    const float cy = (float) getHeight() * 0.5f;
+    text (g, 2.0f, cy - 4.5f, "COLOR", col::muted, 7.0f, W::bold, -1, 1.6f);
+    const int cur = col::currentTheme();
+    for (int i = 0; i < col::numThemes; ++i)
+    {
+        const auto& t = col::theme (i);
+        const juce::Point<float> c (swatchX0 + (float) i * swatchStep, cy);
+        const auto r = juce::Rectangle<float> (swatchR * 2.0f, swatchR * 2.0f).withCentre (c);
+        // the theme's background, with its panel colour as the top half
+        g.setColour (t.bg);
+        g.fillEllipse (r);
+        juce::Path top;
+        top.addPieSegment (r, juce::MathConstants<float>::pi * 1.5f, juce::MathConstants<float>::pi * 2.5f, 0.0f);
+        g.setColour (t.panel);
+        g.fillPath (top);
+        if (i == cur)
+        {
+            g.setGradientFill (col::opal (r.expanded (2.5f)));
+            g.drawEllipse (r.expanded (2.0f), 2.0f);
+        }
+        else
+        {
+            g.setColour (i == hover ? col::acc : col::ink.withAlpha (0.35f));
+            g.drawEllipse (r, 1.0f);
+        }
+    }
+}
+
+void LumnAudioProcessorEditor::ThemePicker::mouseUp (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu()) return;
+    if (const int h = hit (e.position); h >= 0) col::chooseTheme (h);
+}
+
+void LumnAudioProcessorEditor::ThemePicker::mouseMove (const juce::MouseEvent& e)
+{
+    if (const int h = hit (e.position); h != hover) { hover = h; repaint(); }
+}
+
+juce::String LumnAudioProcessorEditor::ThemePicker::getTooltip()
+{
+    const int h = hover >= 0 ? hover : col::currentTheme();
+    return juce::String ("COLOR: ") + col::theme (h).name + ". Click a swatch to change LUMN's colors. Every LUMN window changes, and LUMN remembers your pick.";
 }
 
 //==============================================================================

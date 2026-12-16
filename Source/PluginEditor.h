@@ -28,6 +28,8 @@ public:
     void setMotionTab (int t) { motion.setTab (t); }
     void setKeyboardOpen (bool b);
     void setPage (int p);
+    /** For the tests: the COLOR swatches. */
+    juce::Component& getThemePicker() { return themePicker; }
 
 private:
     class Board final : public juce::Component
@@ -47,7 +49,25 @@ private:
         LumnAudioProcessorEditor& ed;
     };
 
+    /** COLOR: a swatch for each theme, bottom left. A click changes every LUMN window. */
+    class ThemePicker final : public juce::Component, public juce::TooltipClient
+    {
+    public:
+        ThemePicker() { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+        void paint (juce::Graphics&) override;
+        void mouseUp (const juce::MouseEvent&) override;
+        void mouseMove (const juce::MouseEvent&) override;
+        void mouseExit (const juce::MouseEvent&) override { hover = -1; repaint(); }
+        juce::String getTooltip() override;
+        /** The swatch at p, or -1. */
+        int hit (juce::Point<float> p) const;
+        static constexpr float swatchX0 = 52.0f, swatchStep = 20.0f, swatchR = 7.0f;
+    private:
+        int hover = -1;
+    };
+
     void paintBoard (juce::Graphics&);
+    void applyThemeChange();
     void paintLogo (juce::Graphics&);
     static float drawWordmark (juce::Graphics&, float left, float top);
     static lumn::ui::AboutInfo makeAboutInfo();
@@ -109,6 +129,8 @@ private:
     juce::TextButton keyboardBtn { "KEYBOARD" };
     lumn::ui::KeyboardPanel keyboard;
     LearnOverlay overlay { *this };
+    ThemePicker themePicker;
+    int seenThemeChanges = 0;
     lumn::ui::LogoHotspot logoHotspot;
     lumn::ui::AboutSplash about;
 

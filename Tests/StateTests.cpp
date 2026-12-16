@@ -376,6 +376,31 @@ static void testWindow()
     waitMs (400);
     CHECK (ed->getHeight() == LumnAudioProcessorEditor::fullH && p.getPage() == 1, "FULL grows the window to %d", ed->getHeight());
     shot (*ed, "lumn-full-tone");
+
+    // COLOR: every theme, and the window follows a change
+    {
+        namespace col = lumn::ui::col;
+        const int before = col::currentTheme();
+        CHECK (col::numThemes == 3 && juce::String (col::theme (0).name) == "SLATE" && juce::String (col::theme (2).name) == "LIGHT",
+               "three colour themes, SLATE first");
+        CHECK (le->getThemePicker().isVisible() && le->getThemePicker().getBottom() <= LumnAudioProcessorEditor::fullH,
+               "the COLOR swatches sit in the window");
+        const char* names[] = { "lumn-full-tone-slate", "lumn-full-tone-silver", "lumn-full-tone-light" };
+        for (int i = 0; i < col::numThemes; ++i)
+        {
+            col::chooseTheme (i);
+            waitMs (300);
+            CHECK (col::bg == col::theme (i).bg && col::panel == col::theme (i).panel, "%s paints with its own colours", col::theme (i).name);
+            CHECK (ed->getLookAndFeel().findColour (juce::PopupMenu::backgroundColourId) == col::theme (i).panel,
+                   "the menus follow %s too", col::theme (i).name);
+            shot (*ed, names[i]);
+        }
+        juce::PropertiesFile::Options o;
+        o.applicationName = "LUMN"; o.folderName = "McEastlandAudio"; o.filenameSuffix = ".settings"; o.osxLibrarySubFolder = "Application Support";
+        CHECK (juce::PropertiesFile (o).getIntValue ("theme", -1) == col::numThemes - 1, "the pick is remembered on this computer");
+        col::chooseTheme (before);
+        waitMs (200);
+    }
     p.setParamPlain ("engine", 1.0f);
     { juce::AudioBuffer<float> b (2, 512); b.clear(); juce::MidiBuffer m; m.addEvent (juce::MidiMessage::allNotesOff (1), 0); p.processBlock (b, m); }
     holdChord (p, { 57, 60, 64, 67 }, 0.8);

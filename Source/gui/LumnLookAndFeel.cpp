@@ -16,9 +16,77 @@ juce::ColourGradient col::opal (juce::Rectangle<float> r, float alpha)
     return g;
 }
 
+// ============================================================================ colour themes
+namespace
+{
+    using C = juce::Colour;
+    const col::Theme themes[col::numThemes] = {
+        // SLATE: mid grey, with lighter raised panels
+        { "SLATE",  C (117, 120, 127), C (171, 174, 181), C (110, 113, 121), C (157, 163, 187), C (40, 48, 132),
+                    C (36, 39, 46), C (57, 61, 70), C (141, 144, 152), C (189, 192, 198), C (157, 160, 168), C (151, 154, 162), C (52, 55, 64), 0.55f },
+        // SILVER: a lighter grey
+        { "SILVER", C (167, 169, 176), C (206, 208, 214), C (150, 152, 160), C (190, 195, 216), C (44, 54, 150),
+                    C (36, 39, 46), C (62, 66, 76), C (182, 184, 191), C (226, 228, 233), C (198, 200, 207), C (188, 190, 197), C (60, 63, 72), 0.35f },
+        // LIGHT: the original near-white look
+        { "LIGHT",  C (244, 243, 248), C (255, 255, 255), C (224, 222, 234), C (232, 234, 252), C (92, 104, 214),
+                    C (88, 94, 108), C (128, 134, 148), C (226, 228, 234), C (255, 255, 255), C (236, 237, 244), C (214, 216, 224), C (92, 96, 108), 0.0f },
+    };
+
+    int shownTheme = -1, changeCount = 0;
+
+    /** One small file per computer, so every LUMN opens in the colours you last picked. */
+    std::unique_ptr<juce::PropertiesFile> openSettings()
+    {
+        juce::PropertiesFile::Options o;
+        o.applicationName = "LUMN";
+        o.folderName = "McEastlandAudio";
+        o.filenameSuffix = ".settings";
+        o.osxLibrarySubFolder = "Application Support";
+        return std::make_unique<juce::PropertiesFile> (o);
+    }
+
+    void apply (int i)
+    {
+        const auto& t = themes[i];
+        col::bg = t.bg; col::panel = t.panel; col::edge = t.edge; col::soft = t.soft; col::loText = t.loText;
+        col::label = t.label; col::muted = t.muted; col::track = t.track; col::knobTop = t.knobTop; col::knobBot = t.knobBot;
+        col::wave = t.wave; col::logoSub = t.logoSub; col::titleShadow = t.titleShadow;
+        shownTheme = i;
+        ++changeCount;
+    }
+
+    /** The first time anything asks, show the theme this computer last used. */
+    void loadOnce()
+    {
+        if (shownTheme >= 0) return;
+        int saved = 0;
+        if (auto f = openSettings()) saved = f->getIntValue ("theme", 0);
+        apply (juce::jlimit (0, col::numThemes - 1, saved));
+    }
+}
+
+const col::Theme& col::theme (int i) { return themes[juce::jlimit (0, numThemes - 1, i)]; }
+int col::currentTheme() { loadOnce(); return shownTheme; }
+int col::themeChanges() { loadOnce(); return changeCount; }
+
+void col::chooseTheme (int i)
+{
+    loadOnce();
+    i = juce::jlimit (0, numThemes - 1, i);
+    if (i == shownTheme) return;
+    apply (i);
+    if (auto f = openSettings()) { f->setValue ("theme", i); f->saveIfNeeded(); }
+}
+
 LumnLookAndFeel::LumnLookAndFeel()
 {
     if (auto tf = typeface (Weight::regular)) setDefaultSansSerifTypeface (tf);
+    refreshColours();
+}
+
+void LumnLookAndFeel::refreshColours()
+{
+    loadOnce();
     setColour (juce::ResizableWindow::backgroundColourId, col::bg);
     setColour (juce::Label::textColourId, col::ink);
     setColour (juce::TextButton::buttonColourId, col::panel);
@@ -113,7 +181,7 @@ void drawCompanyLogo (juce::Graphics& g, float cx, float cy, float h)
     const float base = cy + fb.getAscent() * 0.36f;
     g.setFont (fb); g.setColour (juce::Colour (24, 26, 32));
     g.drawSingleLineText ("McEastland", juce::roundToInt (x), juce::roundToInt (base));
-    g.setFont (fl); g.setColour (juce::Colour (52, 55, 64));
+    g.setFont (fl); g.setColour (col::logoSub);
     g.drawSingleLineText ("Audio", juce::roundToInt (x + w1), juce::roundToInt (base));
 
     static const float heights[] = { 1.0f, 0.8f, 0.66f, 0.92f, 0.55f, 0.7f, 0.42f };   // nearest the word first

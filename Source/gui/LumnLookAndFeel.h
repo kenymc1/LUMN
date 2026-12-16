@@ -4,27 +4,49 @@
 
 namespace lumn::ui
 {
-/** The Opal look on Slate: slate-grey panels, with a pink, teal and blue gradient for anything that is on. */
+/** The Opal look: neutral panels, with a pink, teal and blue gradient for anything that is on.
+    The neutrals come from the colour theme you pick (SLATE, SILVER or LIGHT); the opal accents never change. */
 namespace col
 {
-    const juce::Colour bg     { 117, 120, 127 };
-    const juce::Colour panel  { 137, 140, 148 };
-    const juce::Colour edge   { 104, 107, 115 };
-    const juce::Colour soft   { 126, 132, 156 };   // the MASTER panel and quiet fills
+    // the theme's neutrals: set by applyTheme(), read at paint time, so a change shows everywhere at once
+    inline juce::Colour bg      { 117, 120, 127 };
+    inline juce::Colour panel   { 171, 174, 181 };
+    inline juce::Colour edge    { 110, 113, 121 };
+    inline juce::Colour soft    { 157, 163, 187 };   // the MASTER panel and quiet fills
+    inline juce::Colour loText  { 40, 48, 132 };     // lo, deep enough to read as small text on the panels
+    inline juce::Colour label   { 36, 39, 46 };
+    inline juce::Colour muted   { 57, 61, 70 };
+    inline juce::Colour track   { 141, 144, 152 };
+    inline juce::Colour knobTop { 189, 192, 198 };
+    inline juce::Colour knobBot { 157, 160, 168 };
+    inline juce::Colour wave    { 151, 154, 162 };
+    inline juce::Colour logoSub { 52, 55, 64 };      // "Audio" in the company logo
+    inline float titleShadow = 0.55f;                // under the GRAIN CLOUD title
+
+    // the opal accents, the same in every theme
     const juce::Colour acc    { 118, 132, 236 };
     const juce::Colour hi     { 196, 206, 255 };
     const juce::Colour lo     { 92, 104, 214 };
-    const juce::Colour loText { 40, 48, 132 };     // lo, deep enough to read as small text on slate
     const juce::Colour pink   { 255, 158, 196 };
     const juce::Colour teal   { 92, 196, 180 };
     const juce::Colour blue   { 130, 150, 250 };
     const juce::Colour ink    { 34, 38, 48 };
-    const juce::Colour label  { 36, 39, 46 };
-    const juce::Colour muted  { 57, 61, 70 };
-    const juce::Colour track  { 111, 114, 121 };
-    const juce::Colour knobTop { 156, 159, 166 };
-    const juce::Colour knobBot { 126, 129, 137 };
-    const juce::Colour wave   { 116, 119, 127 };
+
+    struct Theme
+    {
+        const char* name;
+        juce::Colour bg, panel, edge, soft, loText, label, muted, track, knobTop, knobBot, wave, logoSub;
+        float titleShadow;
+    };
+    constexpr int numThemes = 3;
+    /** 0 SLATE (the default), 1 SILVER, 2 LIGHT. */
+    const Theme& theme (int i);
+    /** The theme every LUMN window is showing. */
+    int currentTheme();
+    /** Shows theme i in every LUMN window and remembers it on this computer for next time. */
+    void chooseTheme (int i);
+    /** Goes up by one each time the theme changes, so open windows know to repaint. */
+    int themeChanges();
 
     /** The opal gradient across a rectangle, left to right. */
     juce::ColourGradient opal (juce::Rectangle<float> r, float alpha = 1.0f);
@@ -36,6 +58,8 @@ class LumnLookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
     LumnLookAndFeel();
+    /** Picks up the current theme's colours for JUCE's own parts (menus, tooltips, text boxes). */
+    void refreshColours();
 
     void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos,
                            float startAngle, float endAngle, juce::Slider&) override;

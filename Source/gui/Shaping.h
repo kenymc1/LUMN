@@ -98,6 +98,8 @@ class KeyboardPanel final : public juce::Component
 {
 public:
     explicit KeyboardPanel (LumnAudioProcessor& p);
+    /** Picks up the current colour theme. */
+    void refreshColours();
     void resized() override;
     void paint (juce::Graphics&) override;
 private:

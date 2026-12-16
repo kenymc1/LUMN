@@ -155,7 +155,7 @@ void Display::paint (juce::Graphics& g)
         juce::GlyphArrangement ga;
         ga.addLineOfText (f, "GRAIN CLOUD", 14.0f, 14.0f + f.getAscent());
         juce::Path p; ga.createPath (p);
-        g.setColour (col::ink.withAlpha (0.55f));   // a soft shadow so the light title reads on slate
+        g.setColour (col::ink.withAlpha (col::titleShadow));   // a soft shadow so the light title reads on grey
         g.fillPath (p, juce::AffineTransform::translation (0.8f, 0.9f));
         g.setGradientFill (col::opal (p.getBounds()));
         g.fillPath (p);
