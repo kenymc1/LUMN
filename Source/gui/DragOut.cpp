@@ -169,7 +169,7 @@ void DragOut::paint (juce::Graphics& g)
         g.setColour (recording ? col::pink : col::opalAt ((float) i / (float) peaks.size()));
         g.fillRect (w.getX() + dx * (float) i, w.getCentreY() - h, std::max (1.0f, dx - 0.6f), h * 2.0f);
     }
-    text (g, r.getRight() - 8.0f, 3.0f, "DRAG", live ? col::lo : col::muted, 8.5f, W::extraBold, 1, 1.2f);
+    text (g, r.getRight() - 8.0f, 3.0f, "DRAG", live ? col::loText : col::muted, 8.5f, W::extraBold, 1, 1.2f);
     text (g, r.getRight() - 8.0f, 13.0f, (recording ? juce::String ("REC ") : (note.isNotEmpty() ? note + " " : juce::String())) + juce::String (seconds, 1) + " s", col::muted, 6.5f, W::bold, 1, 0.4f);
 }
 } // namespace lumn::ui

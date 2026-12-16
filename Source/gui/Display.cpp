@@ -155,6 +155,8 @@ void Display::paint (juce::Graphics& g)
         juce::GlyphArrangement ga;
         ga.addLineOfText (f, "GRAIN CLOUD", 14.0f, 14.0f + f.getAscent());
         juce::Path p; ga.createPath (p);
+        g.setColour (col::ink.withAlpha (0.55f));   // a soft shadow so the light title reads on slate
+        g.fillPath (p, juce::AffineTransform::translation (0.8f, 0.9f));
         g.setGradientFill (col::opal (p.getBounds()));
         g.fillPath (p);
         juce::String line;
@@ -179,7 +181,7 @@ void Display::paint (juce::Graphics& g)
         g.fillRoundedRectangle (r.reduced (4.0f), 8.0f);
         g.setColour (col::acc);
         g.drawRoundedRectangle (r.reduced (5.0f), 8.0f, 1.5f);
-        text (g, r.getCentreX(), r.getCentreY() - 8.0f, "Drop to play this sound", col::lo, 13.0f, W::bold, 0);
+        text (g, r.getCentreX(), r.getCentreY() - 8.0f, "Drop to play this sound", col::loText, 13.0f, W::bold, 0);
     }
 }
 
@@ -225,10 +227,10 @@ void Display::paintCloud (juce::Graphics& g, juce::Rectangle<float> a)
         // SCAN moves the read along
         const float len = 24.0f + 60.0f * scan;
         g.drawArrow ({ cx + 8.0f, a.getY() + 6.0f, cx + 8.0f + len, a.getY() + 6.0f }, 1.2f, 7.0f, 6.0f);
-        text (g, cx + 14.0f + len, a.getY() + 1.5f, "SCAN", col::lo, 7.0f, W::bold, -1, 1.6f);
+        text (g, cx + 14.0f + len, a.getY() + 1.5f, "SCAN", col::loText, 7.0f, W::bold, -1, 1.6f);
     }
     else if (engineMode == kPad && win.getWidth() > 60.0f)
-        text (g, win.getCentreX(), win.getBottom() - 12.0f, "PAD", col::lo, 7.0f, W::bold, 0, 1.6f);
+        text (g, win.getCentreX(), win.getBottom() - 12.0f, "PAD", col::loText, 7.0f, W::bold, 0, 1.6f);
 
     // one lane per note: the newest grains bold, older ones trailing off
     const float laneGap = lanes.size() > 1 ? std::min (22.0f, (a.getHeight() - 20.0f) / (float) (lanes.size() - 1)) : 0.0f;
@@ -266,7 +268,7 @@ void Display::paintCloud (juce::Graphics& g, juce::Rectangle<float> a)
         const juce::Rectangle<float> tag (a.getRight() - 26.0f, y - 7.0f, 24.0f, 14.0f);
         g.setColour (col::panel.withAlpha (0.9f));
         g.fillRoundedRectangle (tag, 5.0f);
-        text (g, tag.getCentreX(), tag.getY() + 3.0f, nn, col::lo, 7.0f, W::bold, 0, 0.4f);
+        text (g, tag.getCentreX(), tag.getY() + 3.0f, nn, col::loText, 7.0f, W::bold, 0, 0.4f);
     }
 
     // what is playing, bottom left, and the drop hint, bottom right
@@ -277,7 +279,7 @@ void Display::paintCloud (juce::Graphics& g, juce::Rectangle<float> a)
         const juce::Rectangle<float> br (a.getX(), a.getBottom() - 4.0f, w, 16.0f);
         g.setColour (col::soft);
         g.fillRoundedRectangle (br, 8.0f);
-        text (g, br.getCentreX(), br.getY() + 3.5f, playingText, col::lo, 7.5f, W::bold, 0, 1.6f);
+        text (g, br.getCentreX(), br.getY() + 3.5f, playingText, col::loText, 7.5f, W::bold, 0, 1.6f);
     }
     text (g, a.getRight(), a.getBottom() + 1.0f, "drop any WAV, AIFF or MP3 here to play it", col::muted, 7.5f, W::regular, 1);
 }

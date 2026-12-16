@@ -113,7 +113,7 @@ void drawCompanyLogo (juce::Graphics& g, float cx, float cy, float h)
     const float base = cy + fb.getAscent() * 0.36f;
     g.setFont (fb); g.setColour (juce::Colour (24, 26, 32));
     g.drawSingleLineText ("McEastland", juce::roundToInt (x), juce::roundToInt (base));
-    g.setFont (fl); g.setColour (juce::Colour (92, 96, 108));
+    g.setFont (fl); g.setColour (juce::Colour (52, 55, 64));
     g.drawSingleLineText ("Audio", juce::roundToInt (x + w1), juce::roundToInt (base));
 
     static const float heights[] = { 1.0f, 0.8f, 0.66f, 0.92f, 0.55f, 0.7f, 0.42f };   // nearest the word first
@@ -177,7 +177,7 @@ void LumnLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, 
         g.setColour (juce::Colour (80, 86, 130).withAlpha (0.05f));
         g.fillEllipse (c.x - br - (float) i, c.y - br - (float) i + 2.0f, (br + (float) i) * 2.0f, (br + (float) i) * 2.0f);
     }
-    juce::ColourGradient body (juce::Colours::white, c.x, c.y - br, juce::Colour (236, 237, 244), c.x, c.y + br, false);
+    juce::ColourGradient body (col::knobTop, c.x, c.y - br, col::knobBot, c.x, c.y + br, false);
     g.setGradientFill (body);
     g.fillEllipse (c.x - br, c.y - br, br * 2.0f, br * 2.0f);
     g.setColour (col::edge);

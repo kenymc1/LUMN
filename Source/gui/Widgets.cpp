@@ -167,7 +167,7 @@ void Knob::paintOverChildren (juce::Graphics& g)
     if (m < 0) return;
     // a small tag says which macro turns this knob, and a dot on the ring shows where the macro has pushed it
     const auto sb = slider.getBounds().toFloat();
-    g.setColour (col::lo);
+    g.setColour (col::loText);
     g.setFont (LnF::inter (W::extraBold, 7.0f, 0.4f));
     g.drawText ("M" + juce::String (m + 1), juce::Rectangle<float> (sb.getRight() - 6.0f, sb.getY() - 2.0f, 14.0f, 9.0f), juce::Justification::centredLeft, false);
     const float mod = param->convertTo0to1 (proc->modulatedPlain (id));

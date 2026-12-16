@@ -169,7 +169,7 @@ void PresetBar::NameBox::paint (juce::Graphics& g)
         const juce::Rectangle<float> pr (r.getRight() - 24.0f - pw, 5.0f, pw, r.getHeight() - 10.0f);
         g.setColour (col::soft);
         g.fillRoundedRectangle (pr, pr.getHeight() * 0.5f);
-        text (g, pr.getCentreX(), pr.getY() + 3.0f, pill, col::lo, 7.5f, W::bold, 0, 1.6f);
+        text (g, pr.getCentreX(), pr.getY() + 3.0f, pill, col::loText, 7.5f, W::bold, 0, 1.6f);
     }
     juce::Path arrow; arrow.addTriangle (r.getRight() - 16.0f, 11.0f, r.getRight() - 9.0f, 11.0f, r.getRight() - 12.5f, 15.5f);
     g.setColour (col::muted); g.fillPath (arrow);

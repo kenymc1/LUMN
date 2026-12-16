@@ -4,24 +4,27 @@
 
 namespace lumn::ui
 {
-/** The Opal look: light greys and white panels, with a pink, teal and blue gradient for anything that is on. */
+/** The Opal look on Slate: slate-grey panels, with a pink, teal and blue gradient for anything that is on. */
 namespace col
 {
-    const juce::Colour bg     { 244, 243, 248 };
-    const juce::Colour panel  { 255, 255, 255 };
-    const juce::Colour edge   { 224, 222, 234 };
-    const juce::Colour soft   { 232, 234, 252 };   // the MASTER panel and quiet fills
+    const juce::Colour bg     { 117, 120, 127 };
+    const juce::Colour panel  { 137, 140, 148 };
+    const juce::Colour edge   { 104, 107, 115 };
+    const juce::Colour soft   { 126, 132, 156 };   // the MASTER panel and quiet fills
     const juce::Colour acc    { 118, 132, 236 };
     const juce::Colour hi     { 196, 206, 255 };
     const juce::Colour lo     { 92, 104, 214 };
+    const juce::Colour loText { 40, 48, 132 };     // lo, deep enough to read as small text on slate
     const juce::Colour pink   { 255, 158, 196 };
     const juce::Colour teal   { 92, 196, 180 };
     const juce::Colour blue   { 130, 150, 250 };
     const juce::Colour ink    { 34, 38, 48 };
-    const juce::Colour label  { 88, 94, 108 };
-    const juce::Colour muted  { 128, 134, 148 };
-    const juce::Colour track  { 226, 228, 234 };
-    const juce::Colour wave   { 214, 216, 224 };
+    const juce::Colour label  { 36, 39, 46 };
+    const juce::Colour muted  { 57, 61, 70 };
+    const juce::Colour track  { 111, 114, 121 };
+    const juce::Colour knobTop { 156, 159, 166 };
+    const juce::Colour knobBot { 126, 129, 137 };
+    const juce::Colour wave   { 116, 119, 127 };
 
     /** The opal gradient across a rectangle, left to right. */
     juce::ColourGradient opal (juce::Rectangle<float> r, float alpha = 1.0f);

@@ -52,7 +52,7 @@ void AboutSplash::paint (juce::Graphics& g)
     // MIDI controllers
     y += 18.0f;
     const float x = card.getX() + 40.0f, tw = card.getWidth() - 80.0f;
-    text (g, x, y, "MIDI CONTROLLERS", col::lo, 8.0f, W::extraBold, -1, 2.0f);
+    text (g, x, y, "MIDI CONTROLLERS", col::loText, 8.0f, W::extraBold, -1, 2.0f);
     y += 18.0f;
     for (const auto& t : info.tips)
     {
