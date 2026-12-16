@@ -5,23 +5,23 @@
 namespace lumn::ui
 {
 /** The Opal look: neutral panels, with a pink, teal and blue gradient for anything that is on.
-    The neutrals come from the colour theme you pick (SLATE, SILVER or LIGHT); the opal accents never change. */
+    The neutrals come from the colour theme you pick (LIGHT, SLATE or SILVER); the opal accents never change. */
 namespace col
 {
     // the theme's neutrals: set by applyTheme(), read at paint time, so a change shows everywhere at once
-    inline juce::Colour bg      { 117, 120, 127 };
-    inline juce::Colour panel   { 171, 174, 181 };
-    inline juce::Colour edge    { 110, 113, 121 };
-    inline juce::Colour soft    { 157, 163, 187 };   // the MASTER panel and quiet fills
-    inline juce::Colour loText  { 40, 48, 132 };     // lo, deep enough to read as small text on the panels
-    inline juce::Colour label   { 36, 39, 46 };
-    inline juce::Colour muted   { 57, 61, 70 };
-    inline juce::Colour track   { 141, 144, 152 };
-    inline juce::Colour knobTop { 189, 192, 198 };
-    inline juce::Colour knobBot { 157, 160, 168 };
-    inline juce::Colour wave    { 151, 154, 162 };
-    inline juce::Colour logoSub { 52, 55, 64 };      // "Audio" in the company logo
-    inline float titleShadow = 0.55f;                // under the GRAIN CLOUD title
+    inline juce::Colour bg      { 244, 243, 248 };
+    inline juce::Colour panel   { 255, 255, 255 };
+    inline juce::Colour edge    { 224, 222, 234 };
+    inline juce::Colour soft    { 232, 234, 252 };   // the MASTER panel and quiet fills
+    inline juce::Colour loText  { 92, 104, 214 };    // lo, deep enough to read as small text on the panels
+    inline juce::Colour label   { 88, 94, 108 };
+    inline juce::Colour muted   { 128, 134, 148 };
+    inline juce::Colour track   { 226, 228, 234 };
+    inline juce::Colour knobTop { 255, 255, 255 };
+    inline juce::Colour knobBot { 236, 237, 244 };
+    inline juce::Colour wave    { 214, 216, 224 };
+    inline juce::Colour logoSub { 92, 96, 108 };     // "Audio" in the company logo
+    inline float titleShadow = 0.0f;                 // under the GRAIN CLOUD title, on the grey themes
 
     // the opal accents, the same in every theme
     const juce::Colour acc    { 118, 132, 236 };
@@ -39,7 +39,7 @@ namespace col
         float titleShadow;
     };
     constexpr int numThemes = 3;
-    /** 0 SLATE (the default), 1 SILVER, 2 LIGHT. */
+    /** 0 LIGHT (the default), 1 SLATE, 2 SILVER. */
     const Theme& theme (int i);
     /** The theme every LUMN window is showing. */
     int currentTheme();

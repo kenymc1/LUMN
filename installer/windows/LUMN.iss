@@ -1,8 +1,8 @@
 ; Inno Setup script for LUMN (Windows 10/11, 64-bit).
-; Build: iscc /DMyVersion=0.4.2 /DBuildDir=C:\path\to\build installer\windows\LUMN.iss
+; Build: iscc /DMyVersion=0.4.3 /DBuildDir=C:\path\to\build installer\windows\LUMN.iss
 
 #ifndef MyVersion
-  #define MyVersion "0.4.2"
+  #define MyVersion "0.4.3"
 #endif
 #ifndef BuildDir
   #define BuildDir "..\..\build"

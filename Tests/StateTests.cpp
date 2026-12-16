@@ -381,11 +381,12 @@ static void testWindow()
     {
         namespace col = lumn::ui::col;
         const int before = col::currentTheme();
-        CHECK (col::numThemes == 3 && juce::String (col::theme (0).name) == "SLATE" && juce::String (col::theme (2).name) == "LIGHT",
-               "three colour themes, SLATE first");
+        CHECK (col::numThemes == 3 && juce::String (col::theme (0).name) == "LIGHT" && juce::String (col::theme (1).name) == "SLATE",
+               "three colour themes, LIGHT (white) first");
+        CHECK (col::currentTheme() == 0, "a computer with no pick opens in LIGHT");
         CHECK (le->getThemePicker().isVisible() && le->getThemePicker().getBottom() <= LumnAudioProcessorEditor::fullH,
                "the COLOR swatches sit in the window");
-        const char* names[] = { "lumn-full-tone-slate", "lumn-full-tone-silver", "lumn-full-tone-light" };
+        const char* names[] = { "lumn-full-tone-light", "lumn-full-tone-slate", "lumn-full-tone-silver" };
         for (int i = 0; i < col::numThemes; ++i)
         {
             col::chooseTheme (i);
@@ -397,7 +398,7 @@ static void testWindow()
         }
         juce::PropertiesFile::Options o;
         o.applicationName = "LUMN"; o.folderName = "McEastlandAudio"; o.filenameSuffix = ".settings"; o.osxLibrarySubFolder = "Application Support";
-        CHECK (juce::PropertiesFile (o).getIntValue ("theme", -1) == col::numThemes - 1, "the pick is remembered on this computer");
+        CHECK (juce::PropertiesFile (o).getValue ("theme") == "SILVER", "the pick is remembered on this computer");
         col::chooseTheme (before);
         waitMs (200);
     }

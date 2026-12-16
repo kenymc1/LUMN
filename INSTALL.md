@@ -10,9 +10,9 @@ LUMN 0.4 is an instrument only. The old LUMN effect is replaced, so Live sets th
 
 ## Mac (macOS 11 or later, Apple Silicon or Intel)
 
-1. Double-click **LUMN-0.4.2-mac.pkg**. If you got a .zip, double-click it first to get the .pkg.
+1. Double-click **LUMN-0.4.3-mac.pkg**. If you got a .zip, double-click it first to get the .pkg.
 2. macOS says it can't check the file for malware. That's because it isn't signed yet. Click **Done** (or **OK**).
-3. Open **System Settings > Privacy & Security**. Scroll down to the message about LUMN-0.4.2-mac.pkg and click **Open Anyway**. Enter your Mac password, then click **Open Anyway** again.
+3. Open **System Settings > Privacy & Security**. Scroll down to the message about LUMN-0.4.3-mac.pkg and click **Open Anyway**. Enter your Mac password, then click **Open Anyway** again.
    - On macOS 14 (Sonoma) or older, you can instead right-click the .pkg, choose **Open**, then click **Open**.
 4. Follow the installer. It installs:
    - **VST3:** for Ableton Live and most music apps
@@ -23,7 +23,7 @@ LUMN 0.4 is an instrument only. The old LUMN effect is replaced, so Live sets th
 
 ## Windows (10 or 11, 64-bit)
 
-1. Double-click **LUMN-0.4.2-windows.exe**. If you got a .zip, right-click it, choose **Extract All**, then open the .exe inside.
+1. Double-click **LUMN-0.4.3-windows.exe**. If you got a .zip, right-click it, choose **Extract All**, then open the .exe inside.
    - Your web browser may warn about the download first. Choose **Keep** (in Edge, click **...** then **Keep**, then **Show more > Keep anyway**).
 2. Windows shows **"Windows protected your PC"**. Click **More info**, then **Run anyway**.
 3. Click **Yes** when Windows asks for permission, then follow the installer. LUMN goes to `C:\Program Files\Common Files\VST3`, the folder every music app checks.

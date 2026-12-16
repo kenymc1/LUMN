@@ -21,20 +21,20 @@ namespace
 {
     using C = juce::Colour;
     const col::Theme themes[col::numThemes] = {
+        // LIGHT: the original near-white look
+        { "LIGHT",  C (244, 243, 248), C (255, 255, 255), C (224, 222, 234), C (232, 234, 252), C (92, 104, 214),
+                    C (88, 94, 108), C (128, 134, 148), C (226, 228, 234), C (255, 255, 255), C (236, 237, 244), C (214, 216, 224), C (92, 96, 108), 0.0f },
         // SLATE: mid grey, with lighter raised panels
         { "SLATE",  C (117, 120, 127), C (171, 174, 181), C (110, 113, 121), C (157, 163, 187), C (40, 48, 132),
                     C (36, 39, 46), C (57, 61, 70), C (141, 144, 152), C (189, 192, 198), C (157, 160, 168), C (151, 154, 162), C (52, 55, 64), 0.55f },
         // SILVER: a lighter grey
         { "SILVER", C (167, 169, 176), C (206, 208, 214), C (150, 152, 160), C (190, 195, 216), C (44, 54, 150),
                     C (36, 39, 46), C (62, 66, 76), C (182, 184, 191), C (226, 228, 233), C (198, 200, 207), C (188, 190, 197), C (60, 63, 72), 0.35f },
-        // LIGHT: the original near-white look
-        { "LIGHT",  C (244, 243, 248), C (255, 255, 255), C (224, 222, 234), C (232, 234, 252), C (92, 104, 214),
-                    C (88, 94, 108), C (128, 134, 148), C (226, 228, 234), C (255, 255, 255), C (236, 237, 244), C (214, 216, 224), C (92, 96, 108), 0.0f },
     };
 
     int shownTheme = -1, changeCount = 0;
 
-    /** One small file per computer, so every LUMN opens in the colours you last picked. */
+    /** One small file per computer, so every LUMN opens in the colours you last picked (by name; LIGHT if none). */
     std::unique_ptr<juce::PropertiesFile> openSettings()
     {
         juce::PropertiesFile::Options o;
@@ -60,8 +60,13 @@ namespace
     {
         if (shownTheme >= 0) return;
         int saved = 0;
-        if (auto f = openSettings()) saved = f->getIntValue ("theme", 0);
-        apply (juce::jlimit (0, col::numThemes - 1, saved));
+        if (auto f = openSettings())
+        {
+            const auto name = f->getValue ("theme");
+            for (int i = 0; i < col::numThemes; ++i)
+                if (name == themes[i].name) saved = i;
+        }
+        apply (saved);
     }
 }
 
@@ -75,7 +80,7 @@ void col::chooseTheme (int i)
     i = juce::jlimit (0, numThemes - 1, i);
     if (i == shownTheme) return;
     apply (i);
-    if (auto f = openSettings()) { f->setValue ("theme", i); f->saveIfNeeded(); }
+    if (auto f = openSettings()) { f->setValue ("theme", juce::String (themes[i].name)); f->saveIfNeeded(); }
 }
 
 LumnLookAndFeel::LumnLookAndFeel()
